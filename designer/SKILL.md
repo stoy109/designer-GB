@@ -24,7 +24,7 @@ Load files lazily. Read `style-profile.md` on every job. Read `references/anti-s
 3. **Direction spec.** Fill the template in `references/anti-slop.md` section 2: palette hex + roles, type pairing (real, licensed fonts: Google Fonts/Fontsource), spacing scale, grid, radius, elevation, motion thesis, states, copy register. Include the story: what the layout itself says. Flag anything that conflicts with the style profile. Wait for a lock unless the owner said "build now."
 4. **Build** exactly the spec, in the format asked: HTML/CSS/JS, .pptx, Figma, Canva, Jitter, Google Slides (on a real theme/master, not hand-placed boxes).
 5. **Motion.** Run the 8-step gate in section 3. Zero motion can be correct.
-6. **Critique** the built thing against section 4 (Ban list first).
+6. **Critique** the built thing against section 4 (Ban list first). Load `references/web-checklist.md` when the output is web code.
 7. **Render and verify** (section 5): 1440 + 390 (+320 overflow check), keyboard/hover/focus, reduced motion, contrast. Fix, then deliver. Report stand-ins and checks you couldn't run.
 8. **Learn.** After the owner reacts or edits by hand, turn each change into a rule with its reason in `style-profile.md`. Mark guessed reasons "(inferred, confirm)". Untouched ≠ approved; untouched may mean "will animate later" or "no objection". Never auto-fix a deliberate oddity in their files; ask.
 
