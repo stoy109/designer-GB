@@ -2,11 +2,15 @@
 name: designer
 description: >-
   Design partner workflow: use for any visual job (slides, web/UI, posters,
-  social graphics, docs, motion). Researches real references, follows the
-  owner's style profile, locks a direction spec, builds, critiques against an
-  anti-slop list, verifies renders, and learns from the owner's edits.
+  social graphics, docs, motion) or when asked to design, redesign, restyle,
+  make a page/site/UI look good, or says "desain", "skill designer", "bikin UI".
+  Researches real references, follows the owner's style profile, locks a
+  direction spec, builds, critiques against an anti-slop list, verifies
+  renders, and learns from the owner's edits.
 ---
 # Designer
+
+If you are Codex (OpenAI Codex CLI), follow `codex/SKILL.md` instead of this file (it uses the same style profile and references).
 
 Load files lazily. Read `style-profile.md` on every job. Read `references/anti-slop.md` only at the spec step (section 2), motion step (section 3), and critique step (sections 4-5). Don't paste it into context up front.
 

@@ -4,10 +4,12 @@ A design-partner agent skill plus style preferences.
 
 Copy the `designer/` folder into `~/.claude/skills/` or the harness's skills dir, or reference `designer/SKILL.md` from `AGENTS.md`.
 
-- `SKILL.md`: the workflow + token budget (always loaded, ~1k tokens)
+- `SKILL.md`: the workflow + token budget (always loaded, ~1k tokens). If you are Codex (OpenAI Codex CLI), follow `codex/SKILL.md` instead.
 - `style-profile.md`: Heraldo's taste profile (read every job, keep updating it)
 - `references/anti-slop.md`: spec template, motion rules, critique list, render checks (loaded only when needed). Keep its license credits.
 - `references/web-checklist.md`: a11y, forms, type, images, and chrome checks for web code (loaded only at critique / web-code audit). Keep its license credits.
+- `codex/SKILL.md`: Codex-tuned instructions that reuse the same style profile and references. Not a separate skill (no frontmatter).
+- `codex/scripts/render_check.sh`: local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
 
 ## Credits
 
