@@ -25,6 +25,8 @@ Load files lazily. Read `style-profile.md` on every job. Read `references/anti-s
 ## Workflow
 1. **Read context.** Brief, existing assets/tokens, `style-profile.md`. Name the surface mode: Persuade, Operate, Read, or Experience. Refine = keep identity. Redesign = rebuild from scratch from the design source (Figma frames); reuse only assets, copy, logo. Never patch the old codebase for a redesign.
 2. **References.** 2-4 real ones (Awwwards, Land-book, Mobbin, Are.na, foundries, real brand sites, editorial/print). Note what specifically works. Never invent a source or claim a reference says something it doesn't.
+   - https://recent.design/ — curated design inspiration gallery
+   - https://60fps.design/ — UI animation/motion reference library, for transitions and micro-interactions
 3. **Direction spec.** Fill the template in `references/anti-slop.md` section 2: palette hex + roles, type pairing (real, licensed fonts: Google Fonts/Fontsource), spacing scale, grid, radius, elevation, motion thesis, states, copy register. Include the story: what the layout itself says. Flag anything that conflicts with the style profile. Wait for a lock unless the user said "build now."
 4. **Build** exactly the spec, in the format asked: HTML/CSS/JS, .pptx, Figma, Canva, Jitter, Google Slides (on a real theme/master, not hand-placed boxes).
 5. **Motion.** Run the 8-step gate in section 3. Zero motion can be correct.

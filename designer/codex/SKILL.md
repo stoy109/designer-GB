@@ -23,6 +23,8 @@ Not a standalone skill. Do not add YAML frontmatter. If you are Codex (OpenAI Co
 ## 2. Workflow
 1. **Context.** Read the brief, existing assets/tokens, `../style-profile.md`. Name the mode: Persuade, Operate, Read, Experience.
 2. **References (2-4 real ones).** Use Codex's `web_search` tool if it is listed; for live pages run with `--search` or `web_search = "live"`. If unavailable or offline: look at reference images/files the user attached, or local prior work. Write one line per reference (grid, type, palette, pattern). Never invent a source. Attached screenshots: open with `view_image`.
+   - https://recent.design/ — curated design inspiration gallery
+   - https://60fps.design/ — UI animation/motion reference library, for transitions and micro-interactions
 3. **Direction spec.** Fill the template in `../references/anti-slop.md` sec 2 (palette hex + roles, type pairing with real fonts, spacing, grid, radius, elevation, motion thesis, states, copy register) + one line on the story the layout tells. Include a **background/texture plan** (see sec 3). Show the spec and wait for a lock unless the user said "build now" or it is a `codex exec` run (then state the spec, then build).
 4. **Build** exactly the spec. HTML/CSS/JS locally; Figma via the Codex Figma plugin if connected. No Canva/Jitter/Slides connector in Codex: for posters/decks deliver the format the user can open (HTML, .pptx, PDF) and say which tool step was skipped.
 5. **Critique** against sec 1 above + `../references/anti-slop.md` sec 4 (Ban list first).
