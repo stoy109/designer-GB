@@ -11,6 +11,25 @@ Copy the `designer/` folder into `~/.claude/skills/` or the harness's skills dir
 - `codex/SKILL.md`: Codex-tuned instructions that reuse the same style profile and references. Not a separate skill (no frontmatter).
 - `codex/scripts/render_check.sh`: local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
 
+## How to prompt (give it a story)
+
+A bare ask like "make a landing page for X" gives safe, generic output (split hero, stacked sections). Results get good when the brief carries the story: who it's for, the moment and mood, what the user should feel, and how the experience should unfold while scrolling or interacting.
+
+- Story/concept: what this is, and what moment it lives in
+- Mood: time of day, setting, textures, sound
+- Hero moment: the one thing that should carry the page
+- Flow: what happens as you scroll or click, step by step
+- Constraints: platform (desktop and mobile), fonts or palette if any, what to avoid
+
+Before/after, fictional radio-for-the-ride-home site "Frekuensi Pulang":
+
+- Flop: "Make a free design in Figma using the designer skill."
+- Better: "It's a radio. Show a photo of the radio in the background behind a rainy car window. As you scroll down, a 3D radio appears in the centre; when you search frequencies, the radio and the matching broadcast archive move together, so the page tells its story by scrolling instead of a static wall of sections. Mood: cozy, chill, retro night commute."
+
+The second version produced a far stronger result: the radio became the hero, and the mood stayed consistent.
+
+Iterate with story-level feedback ("the archive breaks the night mood") rather than only pixel fixes.
+
 ## Credits
 
 This template paraphrases and condenses rules from:

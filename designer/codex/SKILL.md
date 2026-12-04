@@ -2,6 +2,8 @@
 
 Not a standalone skill. Do not add YAML frontmatter. If you are Codex (OpenAI Codex CLI), follow this file instead of `../SKILL.md`. Paths below are relative to this `codex/` folder. The style profile and references are shared with the main skill; do not copy them.
 
+If the user's brief has no story, mood, or flow, ask one short question for it (or propose one) before building.
+
 ## 0. Load (mandatory, in this order)
 1. Read `../style-profile.md` now, every job. Codex does not load it for you. It is the user's taste and beats generic defaults.
 2. Note the anti-slop core below is already in context. Open `../references/anti-slop.md` only for the spec template (sec 2), the motion gate (sec 3), or the full critique list (sec 4-5). Open `../references/web-checklist.md` only at critique of web code.
