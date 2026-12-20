@@ -93,7 +93,9 @@ Walk the built work, not the intention. A clean linter is a floor, not a pass.
 - First screen states what is offered and what to do next
 - Hierarchy readable in a squint test: one lead, then support
 - Body measure, wrapping (`text-wrap: pretty` / `balance`), no overflow, no skipped heading levels
-- Contrast: body ≥4.5:1, large text and controls ≥3:1; no gray text on a colored surface (tint it)
+- Line breaks follow sense: no lone word on a heading's last line, no name, number + unit, or quantity split across lines. Try another break or move a column edge before shrinking the type. A line break the user set wins
+- Icons: one family and one style per project, same grid and stroke weight, one colour (ink or accent); colour belongs to real logos only. Check them at 16 and 24 px on light and dark grounds
+- Contrast: body ≥4.5:1, large text and controls ≥3:1; no gray text on a colored surface (tint it); buttons and their labels keep contrast on gradient or photo bands
 - One type scale, one button family, one radius scale, one elevation system
 - Copy in the product's language; controls name the action; errors name the problem and the recovery
 - Browser chrome is designed: focus ring, selection, caret, scrollbar, underline offset, tabular nums
@@ -104,9 +106,11 @@ Walk the built work, not the intention. A clean linter is a floor, not a pass.
 Look at the rendered result at the sizes it ships. Batch what one look shows, then look again. Do not screenshot after every tweak. A single still is not a motion review.
 
 - Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow.
+- Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow, and at 320 again with a larger browser font size (text zoom) for broken numbers, clipped labels, and a page that grows wider.
 - Walk the real path with pointer and keyboard. Confirm hover, focus, active, disabled, loading, empty, and error.
 - Confirm reduced-motion and no-JS: the page stays complete and nothing stays hidden.
 - Confirm tap targets on phone (about 44px, with space around them) and that hover motion is not required to use the control.
+- Pictures are not stretched, and crops keep the subject on phone widths. On phones, check that related small text (heading + explanation, label + value) stays grouped, not scattered.
 - Theme the default browser surfaces. Check text on images and overlays, not only on flat color.
 - Fix overflow, overlap, broken animation, contrast, and missing states before calling the work done. Report stand-ins and any check you could not run.
 
@@ -116,7 +120,7 @@ If the user later corrects the work, turn each correction into a class-level rul
 
 This template paraphrases and condenses rules from:
 
-- [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) (tasteskill 2.5.1), MIT License, Copyright (c) 2026 Leonxlnx
+- [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) (tasteskill 2.6.0), MIT License, Copyright (c) 2026 Leonxlnx
 - [Impeccable](https://impeccable.style) / [pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache License 2.0, Copyright 2025 Paul Bakaus. Impeccable started from Anthropic's frontend-design skill. Its iOS and Android references are distilled from ehmo/platform-design-skills (MIT).
 - [emilkowalski/skills](https://github.com/emilkowalski/skills), MIT License, Copyright (c) 2026 Emil Kowalski
 

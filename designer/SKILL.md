@@ -31,8 +31,8 @@ Load files lazily. Read `style-profile.md` on every job. Read `references/anti-s
 4. **Build** exactly the spec, in the format asked: HTML/CSS/JS, .pptx, Figma, Canva, Jitter, Google Slides (on a real theme/master, not hand-placed boxes).
 5. **Motion.** Run the 8-step gate in section 3. Zero motion can be correct.
 6. **Critique** the built thing against section 4 (Ban list first). Load `references/web-checklist.md` when the output is web code.
-7. **Render and verify** (section 5): 1440 + 390 (+320 overflow check), keyboard/hover/focus, reduced motion, contrast. Fix, then deliver. Report stand-ins and checks you couldn't run.
+7. **Render and verify** (section 5): 1440 + 390 (+320 overflow and larger-font check), keyboard/hover/focus, reduced motion, contrast. Fix, then deliver. Report stand-ins and checks you couldn't run.
 8. **Learn.** After the user reacts or edits by hand, turn each change into a rule with its reason in `style-profile.md`. Mark guessed reasons "(inferred, confirm)". Untouched ≠ approved; untouched may mean "will animate later" or "no objection". Never auto-fix a deliberate oddity in their files; ask.
 
 ## Licenses
-Credit fonts, images, icons. Prefer Google Fonts, Fontsource, Unsplash/Pexels, Lucide/Phosphor. Label stand-in images and example data.
+Credit fonts, images, icons. Prefer Google Fonts, Fontsource, Unsplash/Pexels, Lucide/Phosphor. One icon family and style per project. Label stand-in images and example data.
