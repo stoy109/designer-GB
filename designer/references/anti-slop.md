@@ -105,7 +105,6 @@ Walk the built work, not the intention. A clean linter is a floor, not a pass.
 
 Look at the rendered result at the sizes it ships. Batch what one look shows, then look again. Do not screenshot after every tweak. A single still is not a motion review.
 
-- Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow.
 - Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow, and at 320 again with a larger browser font size (text zoom) for broken numbers, clipped labels, and a page that grows wider.
 - Walk the real path with pointer and keyboard. Confirm hover, focus, active, disabled, loading, empty, and error.
 - Confirm reduced-motion and no-JS: the page stays complete and nothing stays hidden.
