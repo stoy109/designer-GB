@@ -2,14 +2,58 @@
 
 A design-partner agent skill plus style preferences.
 
-Copy the `designer/` folder into `~/.claude/skills/` or the harness's skills dir, or reference `designer/SKILL.md` from `AGENTS.md`.
+The main skill is a lean router. It loads `style-profile.md` every job, then opens **one** domain folder. Each domain `SKILL.md` carries the implementation steps for that surface, so unused recipes stay out of context.
 
-- `SKILL.md`: the workflow + token budget (always loaded, ~1k tokens). If you are Codex (OpenAI Codex CLI), follow `codex/SKILL.md` instead.
-- `style-profile.md`: the user's taste profile (read every job, keep updating it)
-- `references/anti-slop.md`: spec template, motion rules, critique list, render checks (loaded only when needed). Keep its license credits.
-- `references/web-checklist.md`: a11y, forms, type, images, and chrome checks for web code (loaded only at critique / web-code audit). Keep its license credits.
-- `codex/SKILL.md`: Codex-tuned instructions that reuse the same style profile and references. Not a separate skill (no frontmatter).
-- `codex/scripts/render_check.sh`: local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
+```
+designer/
+├── SKILL.md                    # router: workflow + which domain to load
+├── style-profile.md            # the user's taste profile
+├── references/
+│   ├── anti-slop.md            # spec, motion gate, critique
+│   ├── web-checklist.md        # web-code audit
+│   └── catalog.md              # live reference catalog
+├── web/
+│   ├── SKILL.md
+│   └── references/             # kinetic, tactile, precision, spatial recipes
+├── poster/SKILL.md
+├── slides/SKILL.md
+├── android-compose/SKILL.md
+├── motion/SKILL.md
+└── codex/
+    ├── SKILL.md                # Codex router to the same domain skills
+    └── scripts/                # render_check.sh / render_check.py
+```
+
+## Routing
+
+| Job | Skill |
+| --- | --- |
+| Web pages, landing pages, dashboards, UIs | [designer/web/SKILL.md](designer/web/SKILL.md) |
+| Posters, flyers, social graphics | [designer/poster/SKILL.md](designer/poster/SKILL.md) |
+| Slide decks | [designer/slides/SKILL.md](designer/slides/SKILL.md) |
+| Android Jetpack Compose | [designer/android-compose/SKILL.md](designer/android-compose/SKILL.md) |
+| Motion, mograph, video | [designer/motion/SKILL.md](designer/motion/SKILL.md) |
+
+Web work then loads one recipe: `designer/web/references/kinetic.md`, `designer/web/references/tactile.md`, `designer/web/references/precision.md`, or `designer/web/references/spatial.md`.
+
+If you are Codex, follow `designer/codex/SKILL.md`. It uses the same domain folders, style profile, and references.
+
+## Install
+
+Copy the whole `designer/` folder into the harness skills directory:
+
+- Agents / generic: `~/.agents/skills/designer`
+- Codex: `~/.codex/skills/designer`
+- Claude: `~/.claude/skills/designer`
+- OpenCode: `~/.config/opencode/skills/designer`
+
+Or reference `designer/SKILL.md` from `AGENTS.md`.
+
+Always-loaded files stay small: the router, then one domain skill. `references/anti-slop.md` loads at spec, motion, and critique. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
+
+`style-profile.md` is the user's taste. Read it every job and keep updating it.
+
+`codex/scripts/render_check.sh` is the local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
 
 ## How to prompt (give it a story)
 
