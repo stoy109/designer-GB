@@ -18,7 +18,9 @@ import argparse
 import json
 import math
 import os
+import struct
 import sys
+import tempfile
 from typing import Any, Iterable, Sequence
 
 SUPPORTED_VIEWS = ("hero", "front", "side", "back")
@@ -26,6 +28,13 @@ DEFAULT_VIEWS = "hero,front,side,back"
 EEVEE_CANDIDATES = ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT")
 HARD_EMPTY_SCENE = "no mesh objects in the scene"
 HARD_MISSING_TEXTURE = "missing texture"
+REVIEW_LIGHT_NAMES = frozenset({"designer_review", "designer_fill"})
+EXPORT_NODE_TYPES = frozenset({"MESH", "EMPTY", "ARMATURE", "CURVE"})
+GLB_MAGIC = 0x46546C67
+GLB_JSON_CHUNK = 0x4E4F534A
+UNLIT_WARNING = (
+    "authored scene has no lighting; temporary review lights do not count as authored illumination"
+)
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -92,6 +101,165 @@ def budget_warnings(
     return warnings
 
 
+def luma(rgb: Sequence[float]) -> float:
+    r, g, b = (float(rgb[0]), float(rgb[1]), float(rgb[2])) if len(rgb) >= 3 else (0.0, 0.0, 0.0)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def world_is_illuminated(
+    color: Sequence[float] | None,
+    strength: float = 1.0,
+    has_environment: bool = False,
+    eps: float = 0.001,
+) -> bool:
+    if has_environment:
+        return True
+    if not color:
+        return False
+    return luma(color) * float(strength) > eps
+
+
+def lighting_warnings(has_authored_lights: bool, world_illuminated: bool) -> list[str]:
+    if has_authored_lights or world_illuminated:
+        return []
+    return [UNLIT_WARNING]
+
+
+def pad4(data: bytes, pad: bytes) -> bytes:
+    extra = (4 - (len(data) % 4)) % 4
+    return data + pad * extra
+
+
+def read_glb_json(path: str) -> dict[str, Any]:
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) < 20:
+        raise ValueError("GLB is too small")
+    magic, version, length = struct.unpack_from("<III", data, 0)
+    if magic != GLB_MAGIC:
+        raise ValueError("not a GLB file")
+    if version != 2:
+        raise ValueError(f"unsupported GLB version {version}")
+    if length > len(data):
+        raise ValueError("GLB length exceeds file size")
+    chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+    if chunk_type != GLB_JSON_CHUNK:
+        raise ValueError("first GLB chunk is not JSON")
+    start = 20
+    end = start + chunk_len
+    if end > len(data):
+        raise ValueError("GLB JSON chunk is truncated")
+    raw = data[start:end].rstrip(b" \x00")
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("GLB JSON chunk is not an object")
+    return doc
+
+
+def gltf_export_names(doc: dict[str, Any]) -> dict[str, set[str]]:
+    def names(items: Any) -> set[str]:
+        found: set[str] = set()
+        for item in items or []:
+            if isinstance(item, dict) and item.get("name"):
+                found.add(str(item["name"]))
+        return found
+
+    return {
+        "nodes": names(doc.get("nodes")),
+        "meshes": names(doc.get("meshes")),
+        "clips": names(doc.get("animations")),
+    }
+
+
+def canonical_blender_name(name: str) -> str:
+    if len(name) > 4 and name[-4] == "." and name[-3:].isdigit():
+        return name[:-4]
+    return name
+
+
+def missing_export_names(
+    expected: Iterable[str],
+    actual: Iterable[str],
+    allow_suffix: bool = False,
+) -> list[str]:
+    have = [canonical_blender_name(str(n)) for n in actual if n]
+    have_set = set(have)
+    missing: list[str] = []
+    for name in expected:
+        label = str(name)
+        if not label or label in missing:
+            continue
+        canon = canonical_blender_name(label)
+        if canon in have_set:
+            continue
+        if allow_suffix and any(item == canon or item.startswith(canon + "_") for item in have):
+            continue
+        missing.append(label)
+    return missing
+
+
+def write_minimal_glb(
+    path: str,
+    node_name: str = "HeroMesh",
+    mesh_name: str = "HeroMesh",
+    clip_name: str = "Idle",
+) -> None:
+    positions = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": node_name, "mesh": 0}],
+        "meshes": [{"name": mesh_name, "primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "max": [1.0, 1.0, 0.0],
+                "min": [0.0, 0.0, 0.0],
+            }
+        ],
+        "bufferViews": [{"buffer": 0, "byteLength": len(positions)}],
+        "buffers": [{"byteLength": len(positions)}],
+        "animations": [{"name": clip_name, "samplers": [], "channels": []}],
+    }
+    json_bytes = pad4(json.dumps(doc, separators=(",", ":")).encode("utf-8"), b" ")
+    bin_bytes = pad4(positions, b"\x00")
+    total = 12 + 8 + len(json_bytes) + 8 + len(bin_bytes)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", GLB_MAGIC, 2, total))
+        f.write(struct.pack("<II", len(json_bytes), GLB_JSON_CHUNK))
+        f.write(json_bytes)
+        f.write(struct.pack("<II", len(bin_bytes), 0x004E4942))
+        f.write(bin_bytes)
+
+
+def verify_glb_export(path: str, expected: dict[str, Sequence[str]]) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "path": os.path.abspath(path),
+        "json_ok": False,
+        "missing_nodes": [],
+        "missing_meshes": [],
+        "missing_clips": [],
+        "error": None,
+    }
+    try:
+        names = gltf_export_names(read_glb_json(path))
+    except Exception as e:
+        result["error"] = str(e)
+        return result
+    result["json_ok"] = True
+    result["nodes"] = sorted(names["nodes"])
+    result["meshes"] = sorted(names["meshes"])
+    result["clips"] = sorted(names["clips"])
+    result["missing_nodes"] = missing_export_names(expected.get("nodes") or [], names["nodes"])
+    result["missing_meshes"] = missing_export_names(expected.get("meshes") or [], names["meshes"])
+    result["missing_clips"] = missing_export_names(expected.get("clips") or [], names["clips"])
+    return result
+
+
 def hard_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     if int(report.get("meshes") or 0) <= 0:
@@ -101,6 +269,22 @@ def hard_failures(report: dict[str, Any]) -> list[str]:
         failures.append(f"{HARD_MISSING_TEXTURE}: {', '.join(str(x) for x in missing[:8])}")
     if report.get("export_error"):
         failures.append(f"glb export failed: {report['export_error']}")
+    verify = report.get("export_verify") or {}
+    if verify.get("error"):
+        failures.append(f"glb verification failed: {verify['error']}")
+    missing_export = []
+    for key in ("missing_nodes", "missing_meshes", "missing_clips"):
+        missing_export.extend(str(x) for x in (verify.get(key) or []))
+    if missing_export:
+        failures.append("exported names disappeared: " + ", ".join(missing_export[:12]))
+    reimport = report.get("export_reimport") or {}
+    if reimport.get("error"):
+        failures.append(f"glb reimport failed: {reimport['error']}")
+    reimport_missing = []
+    for key in ("missing_nodes", "missing_meshes", "missing_clips"):
+        reimport_missing.extend(str(x) for x in (reimport.get(key) or []))
+    if reimport_missing:
+        failures.append("reimported names disappeared: " + ", ".join(reimport_missing[:12]))
     if report.get("render_error"):
         failures.append(f"review render failed: {report['render_error']}")
     bounds = report.get("bounds") or {}
@@ -156,6 +340,42 @@ def run_self_test() -> None:
     args = parse_args(["--out", "./review", "--views", "hero,front", "--skip-render"])
     assert args.out == "./review"
     assert parse_views(args.views) == ["hero", "front"]
+    assert lighting_warnings(True, False) == []
+    assert lighting_warnings(False, True) == []
+    assert UNLIT_WARNING in lighting_warnings(False, False)
+    assert world_is_illuminated([0.05, 0.05, 0.05])
+    assert not world_is_illuminated([0.0, 0.0, 0.0])
+    assert world_is_illuminated([0.0, 0.0, 0.0], has_environment=True)
+    assert canonical_blender_name("HeroMesh.001") == "HeroMesh"
+    assert missing_export_names(["IdleBob"], ["IdleBob_HeroCrystal"], allow_suffix=True) == []
+    assert missing_export_names(["IdleBob"], ["IdleBob_HeroCrystal"]) == ["IdleBob"]
+    with tempfile.TemporaryDirectory() as tmp:
+        glb_path = os.path.join(tmp, "hero.glb")
+        write_minimal_glb(glb_path)
+        parsed = verify_glb_export(
+            glb_path,
+            {"nodes": ["HeroMesh"], "meshes": ["HeroMesh"], "clips": ["Idle"]},
+        )
+        assert parsed["json_ok"] and not parsed["error"]
+        assert parsed["missing_nodes"] == []
+        gone = verify_glb_export(
+            glb_path,
+            {"nodes": ["HeroMesh", "MissingNode"], "meshes": ["HeroMesh"], "clips": ["Idle", "Walk"]},
+        )
+        assert "MissingNode" in gone["missing_nodes"]
+        assert "Walk" in gone["missing_clips"]
+        gone_report = {
+            "meshes": 1,
+            "missing_textures": [],
+            "bounds": {"size": [1, 1, 1]},
+            "export_verify": gone,
+        }
+        assert any("exported names disappeared" in f for f in hard_failures(gone_report))
+        bad_path = os.path.join(tmp, "bad.glb")
+        with open(bad_path, "wb") as f:
+            f.write(b"not-a-glb")
+        bad = verify_glb_export(bad_path, {"nodes": ["HeroMesh"], "meshes": [], "clips": []})
+        assert bad["error"]
     print("self-test: ok")
 
 
@@ -318,6 +538,8 @@ def inspect_scene(bpy: Any) -> dict[str, Any]:
     oversized = [t["name"] for t in textures if max(t["width"], t["height"]) > 2048]
     if oversized:
         warnings.append("textures larger than 2048px: " + ", ".join(oversized[:8]))
+    lighting = inspect_authored_lighting(bpy)
+    warnings.extend(lighting_warnings(bool(lighting["authored_lights"]), bool(lighting["world_illuminated"])))
 
     return {
         "blender": bpy.app.version_string,
@@ -331,8 +553,116 @@ def inspect_scene(bpy: Any) -> dict[str, Any]:
         "bounds": bounds,
         "unapplied_scales": unapplied,
         "clips": clips,
+        "lighting": lighting,
         "warnings": warnings,
     }
+
+
+def inspect_authored_lighting(bpy: Any) -> dict[str, Any]:
+    lights: list[str] = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "LIGHT":
+            continue
+        if obj.name in REVIEW_LIGHT_NAMES or obj.hide_render:
+            continue
+        lights.append(obj.name)
+    world = bpy.context.scene.world
+    color = [0.0, 0.0, 0.0]
+    strength = 1.0
+    has_environment = False
+    if world is not None:
+        raw = getattr(world, "color", None)
+        if raw is not None:
+            color = [float(raw[0]), float(raw[1]), float(raw[2])]
+        if getattr(world, "use_nodes", False) and world.node_tree:
+            for node in world.node_tree.nodes:
+                ntype = getattr(node, "type", "")
+                if ntype == "BACKGROUND":
+                    col = node.inputs.get("Color") if hasattr(node.inputs, "get") else node.inputs["Color"]
+                    strength_in = (
+                        node.inputs.get("Strength") if hasattr(node.inputs, "get") else node.inputs["Strength"]
+                    )
+                    if col is not None and getattr(col, "default_value", None) is not None:
+                        dv = col.default_value
+                        color = [float(dv[0]), float(dv[1]), float(dv[2])]
+                    if strength_in is not None and getattr(strength_in, "default_value", None) is not None:
+                        strength = float(strength_in.default_value)
+                    if col is not None and getattr(col, "is_linked", False):
+                        has_environment = True
+                if ntype in {"TEX_ENVIRONMENT", "TEX_SKY"}:
+                    has_environment = True
+    illuminated = world_is_illuminated(color, strength, has_environment)
+    return {
+        "authored_lights": lights,
+        "world_color": [round(c, 4) for c in color],
+        "world_strength": round(strength, 4),
+        "world_environment": has_environment,
+        "world_illuminated": illuminated,
+        "unlit": not lights and not illuminated,
+    }
+
+
+def expected_export_names(bpy: Any, clips: Sequence[str]) -> dict[str, list[str]]:
+    nodes: list[str] = []
+    meshes: list[str] = []
+    for obj in bpy.context.scene.objects:
+        if obj.name in REVIEW_LIGHT_NAMES or obj.name.startswith("designer_view_"):
+            continue
+        if obj.hide_render or obj.type not in EXPORT_NODE_TYPES:
+            continue
+        nodes.append(obj.name)
+        if obj.type == "MESH" and obj.data and obj.data.name not in meshes:
+            meshes.append(obj.data.name)
+    return {"nodes": nodes, "meshes": meshes, "clips": list(clips)}
+
+
+def reimport_glb_names(bpy: Any, path: str) -> dict[str, Any]:
+    before_objects = set(bpy.data.objects.keys())
+    before_meshes = set(bpy.data.meshes.keys())
+    before_actions = set(bpy.data.actions.keys())
+    result: dict[str, Any] = {
+        "ok": False,
+        "nodes": [],
+        "meshes": [],
+        "clips": [],
+        "error": None,
+    }
+    try:
+        bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
+        imported_objects = [bpy.data.objects[n] for n in bpy.data.objects.keys() if n not in before_objects]
+        imported_meshes = [bpy.data.meshes[n] for n in bpy.data.meshes.keys() if n not in before_meshes]
+        imported_actions = [n for n in bpy.data.actions.keys() if n not in before_actions]
+        result["nodes"] = [canonical_blender_name(obj.name) for obj in imported_objects]
+        result["meshes"] = [canonical_blender_name(mesh.name) for mesh in imported_meshes]
+        result["clips"] = [canonical_blender_name(name) for name in imported_actions]
+        result["ok"] = True
+    except Exception as e:
+        result["error"] = str(e)
+    finally:
+        for name in list(bpy.data.objects.keys()):
+            if name not in before_objects:
+                bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
+        for name in list(bpy.data.meshes.keys()):
+            if name not in before_meshes and bpy.data.meshes[name].users == 0:
+                bpy.data.meshes.remove(bpy.data.meshes[name])
+        for name in list(bpy.data.actions.keys()):
+            if name not in before_actions and bpy.data.actions[name].users == 0:
+                bpy.data.actions.remove(bpy.data.actions[name])
+    return result
+
+
+def verify_exported_glb(bpy: Any, path: str, expected: dict[str, Sequence[str]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    parsed = verify_glb_export(path, expected)
+    reimported = reimport_glb_names(bpy, path)
+    if reimported.get("ok"):
+        reimported["missing_nodes"] = missing_export_names(expected.get("nodes") or [], reimported.get("nodes") or [])
+        reimported["missing_meshes"] = missing_export_names(expected.get("meshes") or [], reimported.get("meshes") or [])
+        reimported["missing_clips"] = missing_export_names(
+            expected.get("clips") or [],
+            reimported.get("clips") or [],
+            allow_suffix=True,
+        )
+    return parsed, reimported
 
 
 def _ensure_camera(bpy: Any) -> Any:
@@ -491,6 +821,8 @@ def run_blender(args: argparse.Namespace, bpy: Any) -> int:
     report["engine"] = None
     report["export"] = None
     report["export_error"] = None
+    report["export_verify"] = None
+    report["export_reimport"] = None
     report["render_error"] = None
 
     if not args.skip_render and report["meshes"] > 0:
@@ -513,8 +845,12 @@ def run_blender(args: argparse.Namespace, bpy: Any) -> int:
 
     if args.export:
         try:
+            expected = expected_export_names(bpy, report.get("clips") or [])
             export_glb(bpy, args.export)
             report["export"] = os.path.abspath(args.export)
+            parsed, reimported = verify_exported_glb(bpy, args.export, expected)
+            report["export_verify"] = parsed
+            report["export_reimport"] = reimported
         except Exception as e:
             report["export_error"] = str(e)
 
@@ -538,9 +874,11 @@ def run_blender(args: argparse.Namespace, bpy: Any) -> int:
         "unapplied_scales": report["unapplied_scales"],
         "clips": report["clips"],
         "bounds": report["bounds"]["size"],
+        "lighting": report.get("lighting"),
         "engine": report["engine"],
         "views": [os.path.basename(p) for p in report["views"]],
         "export": report["export"],
+        "export_verify": report.get("export_verify"),
         "warnings": report["warnings"],
         "failures": failures,
         "report": report_path,

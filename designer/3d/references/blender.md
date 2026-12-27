@@ -23,7 +23,7 @@ blender --background scene.blend --disable-autoexec --python-exit-code 1 \
 
 ## `blender_check.py`
 
-The script inspects evaluated meshes, triangle counts, materials, textures, bounds, unapplied scales, and clip names. It renders `hero`, `front`, `side`, and `back` with temporary cameras, detects EEVEE (`BLENDER_EEVEE`, then `BLENDER_EEVEE_NEXT`), and falls back to Cycles CPU. It exports GLB with +Y Up and does not save over the source `.blend`. It prints a compact JSON summary and exits nonzero on hard failures (no meshes, missing textures, empty bounds, failed render or export).
+The script inspects evaluated meshes, triangle counts, materials, textures, bounds, unapplied scales, clip names, and authored lighting. It records a warning when the scene has no authored lights and no non-black world illumination, then may add temporary review fill lights that do not count as authored lighting. It renders `hero`, `front`, `side`, and `back` with temporary cameras, detects EEVEE (`BLENDER_EEVEE`, then `BLENDER_EEVEE_NEXT`), and falls back to Cycles CPU. It exports GLB with +Y Up, parses the GLB JSON chunk, reimports the file in Blender, and does not save over the source `.blend`. It prints a compact JSON summary and exits nonzero on hard failures (no meshes, missing textures, empty bounds, failed render or export, or missing exported mesh/node/clip names).
 
 Open the PNGs. Compare them with the reference. A still is not a lighting check if you only rendered Workbench.
 

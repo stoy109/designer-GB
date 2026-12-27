@@ -2,7 +2,7 @@
 
 Load this file for web surfaces. Then load **one** direction recipe from the table. Do not load poster, slides, or Compose guides unless that is also the deliverable.
 
-Also read `../style-profile.md` if not already loaded. Spec and critique still use `../references/anti-slop.md`. At critique of web code, load `../references/web-checklist.md`. When motion matters, also load [../motion/guide.md](../motion/guide.md). If the page contains a real-time 3D scene or a rendered 3D asset, also load [../3d/guide.md](../3d/guide.md).
+Also read `../style-profile.md` if not already loaded. Spec uses `../references/anti-slop-spec.md`. If the page animates, load `../references/anti-slop-motion.md`. Critique uses `../references/anti-slop-critique.md`. At critique of web code, load `../references/web-checklist.md`. When motion matters, also load [../motion/guide.md](../motion/guide.md). If the page contains a real-time 3D scene or a rendered 3D asset, also load [../3d/guide.md](../3d/guide.md).
 
 ## Direction router
 

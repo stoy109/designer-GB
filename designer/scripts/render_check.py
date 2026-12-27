@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Render a page at several widths and report overflow / errors. Needs: pip playwright + chromium."""
-import argparse, json, pathlib
-from playwright.sync_api import sync_playwright
+import argparse, json, pathlib, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("target"); ap.add_argument("outdir", nargs="?", default="shots")
@@ -15,6 +14,11 @@ ap.add_argument("--max-cards", type=int, default=30)
 ap.add_argument("--scale", type=float, default=1, help="device scale factor; 1 keeps PNGs small for viewing")
 ap.add_argument("--no-sheet", action="store_true", help="skip contact sheets")
 a = ap.parse_args()
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    print("playwright is not installed. Use render_check.sh for the Chrome fallback.", file=sys.stderr)
+    raise SystemExit(2)
 
 url = a.target if "://" in a.target else pathlib.Path(a.target).resolve().as_uri()
 out = pathlib.Path(a.outdir); out.mkdir(parents=True, exist_ok=True)

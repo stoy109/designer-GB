@@ -31,12 +31,25 @@ Before researching or using tools, identify the current harness from this sessio
 1. **Context.** Brief, assets, `style-profile.md`. Mode: Persuade, Operate, Read, Experience. Redesign rebuilds from the design source. If the brief has no story, mood, or flow, ask one short question or propose one.
 2. **Route.** Open the primary domain guide from the table. Mixed jobs keep that guide loaded and add supporting modules.
 3. **References.** 2-4 from `references/catalog.md`, plus https://recent.design/ and https://60fps.design/. Never invent a source. Open attached screenshots and inspect them.
-4. **Spec.** Fill `references/anti-slop.md` section 2, including the story and a background/texture plan. For 3D, add the fields in `3d/guide.md`. Wait for a lock unless the user said "build now." In a non-interactive or cloud run where the user requested a build and cannot answer, state the spec, then continue. If the user only asked for a proposal, stop after the spec.
+4. **Spec.** Fill `references/anti-slop-spec.md`, including the story and a background/texture plan. For 3D, add the fields in `3d/guide.md`. Wait for a lock unless the user said "build now." In a non-interactive or cloud run where the user requested a build and cannot answer, state the spec, then continue. If the user only asked for a proposal, stop after the spec.
 5. **Build** the spec with that domain guide's steps. Use Figma, Canva, Jitter, or Slides if the requested tool is connected. Otherwise deliver HTML, `.pptx`, PDF, or another openable file and name the skipped step.
-6. **Motion.** Anti-slop section 3, or `motion/guide.md` when motion, slides-in-motion, video, beat-sync, or lyric-sync is the job.
-7. **Critique.** Anti-slop section 4. Web code also loads `references/web-checklist.md`.
+6. **Motion.** If the job animates, load `references/anti-slop-motion.md`. Also load `motion/guide.md` when motion, slides-in-motion, video, beat-sync, or lyric-sync is the job.
+7. **Critique.** Load `references/anti-slop-critique.md`. Web code also loads `references/web-checklist.md`.
 8. **Verify.** 1440 + 390 (+320), keyboard/focus, reduced motion, contrast. For web, run `bash "<skill-root>/scripts/render_check.sh" <file.html|url> <project>/shots`, open the images, and critique what you see. The skill directory may be read-only; write renders to the project. Chrome/Chromium fallbacks capture first viewports only and skip card stepping, overflow probes, and reduced-motion; report those missing checks.
 9. **Learn.** Propose a rule and reason for `style-profile.md`. Write it only after the user approves. Mark guesses "(inferred, confirm)".
+
+## Capability missing
+
+If a required tool is missing, stop that path, use the fallback, and name the skipped check. Never invent a tool result or skip verification in silence.
+
+| Missing | Stop / fallback |
+| --- | --- |
+| Blender | Do not invent `bpy` output. If the job needs a scene or GLB, stop and report it. Otherwise deliver a still or HTML fallback and name the skipped Blender step. |
+| Canva | Deliver HTML, PDF, or PNG and name the skipped Canva step. |
+| Jitter | Do not claim a Jitter file. Use CSS/WAAPI or another available motion tool, and name the skipped Jitter step. |
+| HyperFrames | Do not claim a HyperFrames render. Use the available video path, or stop if that render is the deliverable. |
+| Figma | Do not invent frames. Build from the brief in HTML or the requested open format, and name the skipped Figma step. |
+| Playwright / browser render check | If Chrome/Chromium exists, run that fallback and report skipped overflow, card-step, and reduced-motion probes. If no renderer exists, stop visual verify and report it. Do not claim those checks passed. |
 
 ## Routing
 

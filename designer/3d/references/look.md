@@ -45,7 +45,7 @@ Flat or lightly smoothed shading, shared atlases, 256–512 px textures unless a
 
 ## Critique extras
 
-In addition to `../../references/anti-slop.md`:
+In addition to [../../references/anti-slop-critique.md](../../references/anti-slop-critique.md):
 
 - No centered primitive, constant rotation, neon bloom, free orbit, and black background as a default stack.
 - OrbitControls only when inspecting the object is the task. Limit angles and zoom; do not trap page scroll.

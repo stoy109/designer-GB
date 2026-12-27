@@ -2,7 +2,7 @@
 
 Load from [../guide.md](../guide.md) when cameras, objects, or shaders move. Load [../../motion/guide.md](../../motion/guide.md) once for the frequency gate, easing, and reduced motion. Do not invent a second audio format.
 
-A 3D scene with no authored motion does not load the motion module beyond the existing anti-slop motion gate.
+A 3D scene with no authored motion does not load the motion module beyond [../../references/anti-slop-motion.md](../../references/anti-slop-motion.md).
 
 ## Ownership
 

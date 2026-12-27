@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harbor workbench radio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #1B2430;
+      --surface: #243140;
+      --ink: #F2EDE4;
+      --muted: #B7C0C8;
+      --accent: #D9844A;
+      --accent-ink: #1B2430;
+      --rim: #8FB7C9;
+      --focus: #F2EDE4;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--ink); }
+    body {
+      min-height: 100vh;
+      font: 400 1.05rem/1.5 "Source Sans 3", "Segoe UI", sans-serif;
+    }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+    .page {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(16rem, 28rem) minmax(0, 1fr);
+      gap: 2rem;
+      padding: clamp(1.25rem, 4vw, 3.5rem);
+      align-items: center;
+    }
+    h1 {
+      font: 600 clamp(2.4rem, 6vw, 4.4rem)/0.95 Fraunces, Georgia, serif;
+      letter-spacing: -0.03em;
+      margin: 0 0 0.8rem;
+      max-width: 11ch;
+      text-wrap: balance;
+    }
+    p { margin: 0 0 1.2rem; max-width: 38ch; color: var(--muted); text-wrap: pretty; }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0.7rem 1.1rem;
+      background: var(--accent);
+      color: var(--accent-ink);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .stage {
+      position: relative;
+      min-height: min(72vh, 40rem);
+      background: var(--surface);
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .stage canvas { position: absolute; inset: 0; }
+    .toolbar {
+      position: absolute;
+      right: 0.75rem;
+      bottom: 0.75rem;
+      display: flex;
+      gap: 0.5rem;
+    }
+    button {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0.45rem 0.8rem;
+      border: 1px solid var(--rim);
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+    }
+    .fallback {
+      position: absolute;
+      inset: 0;
+      display: none;
+      place-items: center;
+      padding: 1.5rem;
+      color: var(--muted);
+      text-align: center;
+    }
+    .stage.is-fallback .fallback { display: grid; }
+    .stage.is-fallback canvas, .stage.is-fallback .toolbar { display: none; }
+    @media (max-width: 800px) {
+      .page { grid-template-columns: 1fr; }
+      .stage { min-height: 22rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cta, button { transition: none; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main class="page">
+    <section>
+      <h1>The radio stays on the bench</h1>
+      <p>A low-poly set for a dusk repair shop. The HTML carries the offer; the canvas only holds the object.</p>
+      <a class="cta" href="#listen">Hear the bench set</a>
+    </section>
+    <figure class="stage" id="stage">
+      <canvas id="hero" aria-hidden="true"></canvas>
+      <div class="toolbar">
+        <button type="button" id="pause">Pause</button>
+      </div>
+      <figcaption class="fallback" id="fallback">Stand-in still: the bench radio, shown without WebGL.</figcaption>
+    </figure>
+  </main>
+  <script type="module">
+    const stage = document.getElementById("stage");
+    const canvas = document.getElementById("hero");
+    const pauseBtn = document.getElementById("pause");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    function showFallback() {
+      stage.classList.add("is-fallback");
+    }
+
+    let THREE;
+    try {
+      THREE = await import("three");
+    } catch (err) {
+      showFallback();
+      throw err;
+    }
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    } catch (err) {
+      showFallback();
+      throw err;
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setClearColor(0x243140, 1);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
+
+    const hemi = new THREE.HemisphereLight(0x8fb7c9, 0x1b2430, 0.35);
+    scene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xffd2a8, 2.4);
+    key.position.set(3.2, 4.4, 2.6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 16;
+    key.shadow.camera.left = -4;
+    key.shadow.camera.right = 4;
+    key.shadow.camera.top = 4;
+    key.shadow.camera.bottom = -4;
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0x8fb7c9, 0.7);
+    fill.position.set(-3.4, 1.6, 2.2);
+    scene.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xd7ecf5, 1.6);
+    rim.position.set(-1.4, 2.8, -3.6);
+    scene.add(rim);
+
+    const bench = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.4, 2.5, 0.12, 8),
+      new THREE.MeshStandardMaterial({ color: 0x3a4654, roughness: 0.86, metalness: 0.04, flatShading: true })
+    );
+    bench.receiveShadow = true;
+    bench.position.y = -0.06;
+    scene.add(bench);
+
+    const radio = new THREE.Group();
+    radio.name = "BenchRadio";
+
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 0.95, 0.72),
+      new THREE.MeshStandardMaterial({ color: 0xd9844a, roughness: 0.48, metalness: 0.08, flatShading: true })
+    );
+    body.castShadow = true;
+    body.receiveShadow = true;
+    body.position.y = 0.48;
+    radio.add(body);
+
+    const speaker = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 0.08, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1b2430, roughness: 0.7, metalness: 0.1, flatShading: true })
+    );
+    speaker.rotation.x = Math.PI / 2;
+    speaker.position.set(-0.38, 0.5, 0.38);
+    speaker.castShadow = true;
+    radio.add(speaker);
+
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8),
+      new THREE.MeshStandardMaterial({ color: 0xf2ede4, roughness: 0.35, metalness: 0.2, flatShading: true })
+    );
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(0.42, 0.58, 0.38);
+    radio.add(dial);
+
+    const knob = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 0.1, 8),
+      new THREE.MeshStandardMaterial({ color: 0x8fb7c9, roughness: 0.4, metalness: 0.15, flatShading: true })
+    );
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(0.42, 0.3, 0.38);
+    radio.add(knob);
+
+    const antenna = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 1.15, 6),
+      new THREE.MeshStandardMaterial({ color: 0xc9d3da, roughness: 0.3, metalness: 0.45, flatShading: true })
+    );
+    antenna.position.set(0.62, 1.45, -0.1);
+    antenna.rotation.z = -0.35;
+    antenna.castShadow = true;
+    radio.add(antenna);
+
+    scene.add(radio);
+
+    const bounds = new THREE.Box3().setFromObject(radio);
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const target = sphere.center.clone();
+
+    function fitCamera() {
+      const width = stage.clientWidth || 1;
+      const height = stage.clientHeight || 1;
+      const aspect = width / height;
+      camera.aspect = aspect;
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      const dist = (sphere.radius * 1.35) / Math.sin(Math.min(vFov, hFov) / 2);
+      camera.position.set(target.x + dist * 0.42, target.y + dist * 0.28, target.z + dist * 0.78);
+      camera.near = Math.max(0.05, dist / 40);
+      camera.far = dist * 8;
+      camera.lookAt(target);
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+      renderer.setSize(width, height, false);
+    }
+
+    let paused = false;
+    let running = true;
+    const clock = new THREE.Clock();
+
+    function canAnimate() {
+      return !reduceMotion.matches && !paused && running && document.visibilityState === "visible";
+    }
+
+    function renderFrame() {
+      renderer.render(scene, camera);
+    }
+
+    function tick() {
+      if (!running) return;
+      if (canAnimate()) {
+        const t = clock.getElapsedTime();
+        radio.rotation.y = Math.sin(t * 0.35) * 0.28;
+        renderFrame();
+        requestAnimationFrame(tick);
+      } else {
+        radio.rotation.y = 0.18;
+        renderFrame();
+      }
+    }
+
+    function syncMotion() {
+      const reduced = reduceMotion.matches;
+      pauseBtn.hidden = reduced;
+      pauseBtn.textContent = paused ? "Play" : "Pause";
+      if (canAnimate()) {
+        clock.start();
+        requestAnimationFrame(tick);
+      } else {
+        radio.rotation.y = 0.18;
+        renderFrame();
+      }
+    }
+
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      syncMotion();
+    });
+    reduceMotion.addEventListener("change", syncMotion);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") syncMotion();
+    });
+    window.addEventListener("resize", () => {
+      fitCamera();
+      renderFrame();
+    });
+
+    fitCamera();
+    syncMotion();
+  </script>
+</body>
+</html>
