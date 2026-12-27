@@ -18,6 +18,7 @@ Before researching or using tools, identify the current harness from this sessio
 - Claude Code: [harnesses/claude-code.md](harnesses/claude-code.md)
 - Cursor: [harnesses/cursor.md](harnesses/cursor.md)
 - OpenCode: [harnesses/opencode.md](harnesses/opencode.md)
+- Antigravity (`agy`): [harnesses/antigravity.md](harnesses/antigravity.md)
 - Other or unknown: [harnesses/other.md](harnesses/other.md)
 
 ## Token budget
