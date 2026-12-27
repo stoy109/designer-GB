@@ -1,6 +1,6 @@
 # 3D
 
-Load this file for Blender scenes, still renders, GLB assets, or interactive web 3D. Read `../style-profile.md` if needed. Spec and critique still use `../references/anti-slop.md`. Timing, easing, and reduced-motion policy come from [../motion/guide.md](../motion/guide.md). Page layout and HTML stay in [../web/guide.md](../web/guide.md).
+Load this file for Blender scenes, still renders, GLB assets, or interactive web 3D. Read `../style-profile.md` if needed. Spec uses [../references/anti-slop-spec.md](../references/anti-slop-spec.md). If the scene animates, load [../references/anti-slop-motion.md](../references/anti-slop-motion.md). Critique uses [../references/anti-slop-critique.md](../references/anti-slop-critique.md). Timing, easing, and reduced-motion policy come from [../motion/guide.md](../motion/guide.md). Page layout and HTML stay in [../web/guide.md](../web/guide.md). Worked web hero: [examples/lowpoly-hero/](examples/lowpoly-hero/README.md).
 
 The scene needs a reason to be 3D: reveal structure, make a place, show an object from meaningful angles, or carry a story through space. Otherwise use CSS, a still, or a short pre-render.
 
@@ -38,6 +38,7 @@ The scene needs a reason to be 3D: reveal structure, make a place, show an objec
 | Composition, cameras, lighting, materials, low-poly | [references/look.md](references/look.md) |
 | Camera rigs, simple rigs, scroll and audio adapters | [references/animation.md](references/animation.md) |
 | Three.js / R3F, WebGPU choice, budgets, fallbacks | [references/web-3d.md](references/web-3d.md) |
+| Worked low-poly web hero | [examples/lowpoly-hero/README.md](examples/lowpoly-hero/README.md) |
 
 Shared motion: [../motion/guide.md](../motion/guide.md). Shared web: [../web/guide.md](../web/guide.md).
 

@@ -1,6 +1,6 @@
 # Android Compose
 
-Load this file for Jetpack Compose UI. Read `../style-profile.md` if needed. Spec from `../references/anti-slop.md`. Do not load web CSS recipes. When motion matters, also load [../motion/guide.md](../motion/guide.md) for the shared frequency gate and reduced-motion rules.
+Load this file for Jetpack Compose UI. Read `../style-profile.md` if needed. Spec from [../references/anti-slop-spec.md](../references/anti-slop-spec.md). Critique from [../references/anti-slop-critique.md](../references/anti-slop-critique.md). Do not load web CSS recipes. When motion matters, also load [../references/anti-slop-motion.md](../references/anti-slop-motion.md) and [../motion/guide.md](../motion/guide.md) for the shared frequency gate and reduced-motion rules.
 
 Material 3 is the base. Commit to the locked palette and type; do not ship default purple Material as the brand.
 

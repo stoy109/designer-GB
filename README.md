@@ -13,7 +13,10 @@ designer/
 │   └── render_check.py
 ├── harnesses/                  # Codex, Claude Code, Cursor, OpenCode, other
 ├── references/
-│   ├── anti-slop.md            # spec, motion gate, critique
+│   ├── anti-slop.md            # phase index + license credits
+│   ├── anti-slop-spec.md       # spec, before build
+│   ├── anti-slop-motion.md     # motion gate, when animating
+│   ├── anti-slop-critique.md   # critique and render verify
 │   ├── web-checklist.md        # web-code audit
 │   └── catalog.md              # live reference catalog
 ├── web/
@@ -29,7 +32,8 @@ designer/
 └── 3d/
     ├── guide.md                # 3D router
     ├── references/             # assets, blender, look, animation, web-3d
-    └── scripts/blender_check.py
+    ├── scripts/blender_check.py
+    └── examples/lowpoly-hero/  # procedural Three.js web hero
 ```
 
 ## Routing
@@ -75,7 +79,11 @@ To use the skill in a cloud agent, commit a copy of `designer/` to the project's
 
 Optional `AGENTS.md` line for projects that should always use the skill for visual tasks: "For visual design tasks, read and follow the designer skill at `~/.agents/skills/designer/SKILL.md`." Claude Code users who already have `CLAUDE.md` can import `@AGENTS.md`.
 
-Always-loaded files stay small: the router, the active harness file, then the domain guides the job needs. `references/anti-slop.md` loads at spec, motion, and critique. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
+Always-loaded files stay small: the router, the active harness file, then the domain guides the job needs. Load `references/anti-slop-spec.md` at spec, `references/anti-slop-motion.md` only when animating, and `references/anti-slop-critique.md` before delivery. `references/anti-slop.md` is the phase index and license notice. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
+
+Worked 3D web hero: [designer/3d/examples/lowpoly-hero/](designer/3d/examples/lowpoly-hero/README.md).
+
+Repo checks: `python3 scripts/validate_repo.py`.
 
 `style-profile.md` is the user's taste. Read it every job. Preserve local edits before replacing an old install.
 

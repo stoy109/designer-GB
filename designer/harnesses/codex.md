@@ -7,6 +7,6 @@
 - Open attached images and rendered screenshots with `view_image`. The CLI and IDE have no built-in browser; use `scripts/render_check.sh`.
 - `codex exec` is read-only by default. Writing requires `--sandbox workspace-write`. Command network access is off in `workspace-write` unless `sandbox_workspace_write.network_access = true`. `--full-auto` is not supported.
 - The installed skill directory, including project `.agents/`, may be read-only. Write renders and deliverables to the project. If a style-profile update is approved but blocked, return the proposed rule to the user.
-- Use Figma, Canva, Jitter, Slides, or other design tools only if their MCP or plugin tools are available in this session. If a connector is missing, deliver HTML, `.pptx`, PDF, or Lottie and name the skipped step.
+- Use Figma, Canva, Jitter, HyperFrames, Blender, Slides, or other design tools only if their MCP or plugin tools are available in this session. If a required tool is missing, follow the capability matrix in the root `SKILL.md`.
 - If a command is blocked, request approval through the normal permission flow when available; otherwise use a fallback and report the limitation.
 - Delegate only when the shared workflow calls for it. State the split, the expected return, and wait for all results.

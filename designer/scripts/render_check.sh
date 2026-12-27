@@ -25,9 +25,12 @@ if [ -z "$chrome" ] && command -v npx >/dev/null 2>&1; then
   [ -f "$outdir/1440.png" ] && exit 0
 fi
 [ -z "$chrome" ] && { echo "NO RENDERER: install playwright (pip install playwright && playwright install chromium) or chromium"; exit 2; }
+profile="$(mktemp -d "${TMPDIR:-/tmp}/render-check-chrome.XXXXXX")"
+trap 'rm -rf "$profile"' EXIT
 for s in 1440,900 390,844 320,640; do
-  "$chrome" --headless=new --disable-gpu --hide-scrollbars --virtual-time-budget=3000 \
-    --window-size="$s" --screenshot="$outdir/${s%,*}.png" "$url" >/dev/null 2>&1
+  timeout 25 "$chrome" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
+    --user-data-dir="$profile" --virtual-time-budget=3000 \
+    --window-size="$s" --screenshot="$outdir/${s%,*}.png" "$url" >/dev/null 2>&1 || true
 done
 echo "chrome fallback: first viewport only, no card stepping, no overflow probe. PNGs in $outdir"
 ls "$outdir"

@@ -1,6 +1,6 @@
 # Poster
 
-Load this file for posters, flyers, and social graphics. Read `../style-profile.md` if needed. Spec from `../references/anti-slop.md` section 2. Do not load web recipes unless the deliverable is also a web page. If the poster uses a Blender still or 3D object, also load [../3d/guide.md](../3d/guide.md).
+Load this file for posters, flyers, and social graphics. Read `../style-profile.md` if needed. Spec from [../references/anti-slop-spec.md](../references/anti-slop-spec.md). Critique from [../references/anti-slop-critique.md](../references/anti-slop-critique.md). Do not load web recipes unless the deliverable is also a web page. If the poster uses a Blender still or 3D object, also load [../3d/guide.md](../3d/guide.md).
 
 ## Choose the path
 - **Canva** when the user wants to edit the file by hand (style profile default for posters).
