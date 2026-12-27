@@ -18,7 +18,8 @@ designer/
 │   ├── anti-slop-motion.md     # motion gate, when animating
 │   ├── anti-slop-critique.md   # critique and render verify
 │   ├── web-checklist.md        # web-code audit
-│   └── catalog.md              # live reference catalog
+│   ├── catalog.md              # live reference catalog
+│   └── style-profile.template.md  # blank starter for a new profile
 ├── web/
 │   ├── guide.md
 │   └── references/             # kinetic, tactile, precision, spatial recipes
@@ -79,6 +80,38 @@ GitHub Copilot, Devin (formerly Windsurf), and Kiro CLI 3.7.1+ also read `~/.age
 To use the skill in a cloud agent, commit a copy of `designer/` to the project's `.agents/skills/designer`. For Claude Code cloud sessions, also add `.claude/skills/designer` as a relative symlink to `../../.agents/skills/designer`.
 
 Optional `AGENTS.md` line for projects that should always use the skill for visual tasks: "For visual design tasks, read and follow the designer skill at `~/.agents/skills/designer/SKILL.md`." Claude Code users who already have `CLAUDE.md` can import `@AGENTS.md`.
+
+### Style profile: two install paths
+
+The live taste file is `style-profile.md` next to `SKILL.md`. Pick one path after the skill is installed.
+
+**Option A — Use the included `style-profile.md` (starter taste preset)**
+
+Install or copy `designer/` as-is. The included starter style profile is the repo's curated default taste. Start immediately; the skill reads that file every job and keeps updating it from the user's reactions.
+
+**Option B — Start from scratch (build your own style profile)**
+
+Replace the included starter with the blank template, then kick off a first run so the agent can fill the profile from the user's reactions and references.
+
+```bash
+# Shared home install
+cp ~/.agents/skills/designer/references/style-profile.template.md ~/.agents/skills/designer/style-profile.md
+
+# Project / cloud install
+cp .agents/skills/designer/references/style-profile.template.md .agents/skills/designer/style-profile.md
+```
+
+If the home install is a symlink to a clone, that copy writes through to the clone. Copy `designer/` into `~/.agents/skills/designer` instead when the profile should stay private to that install.
+
+First-run prompt, pick one:
+
+```text
+Use the designer skill. Here are 2–3 reference sites and moods I like: [paste links or moods]. Fill style-profile.md from my reactions, then show one sample.
+```
+
+```text
+Use the designer skill. Show 2–3 distinct visual directions for [this job] so I can react. Fill style-profile.md from what I like and reject.
+```
 
 Always-loaded files stay small: the router, the active harness file, then the domain guides the job needs. Load `references/anti-slop-spec.md` at spec, `references/anti-slop-motion.md` only when animating, and `references/anti-slop-critique.md` before delivery. `references/anti-slop.md` is the phase index and license notice. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
 
