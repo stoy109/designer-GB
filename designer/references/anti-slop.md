@@ -37,10 +37,14 @@ Grid / edges: columns, gutter, max width, equal left and right content edges
 Radius: scale (cards often 12–16px; pills only on small controls)
 Elevation: one system, border or shadow, not both on the same card
 Motion thesis: the one authored moment, plus what stays still
+Background / texture plan: flat field, photo, pattern, or per-section system; how text stays readable
+3D (only if the job uses a scene or rendered asset): story, hero shot, asset sources, camera, lighting
 States planned: default, hover, focus, active, disabled, loading, empty, error
 Copy register: the product's language, not a house voice
 Open facts / stand-ins still needed:
 ```
+
+If the brief or a reference is playful or busy, plan a per-section background system: patterns, doodles/stickers, big outline type, color blocks. Keep text readable. A busy background is allowed. Generic purple gradient blobs are not.
 
 Do not default to Inter or Geist, purple-to-blue or cyan-on-dark, cream/beige editorial, or a dark page with neon glow, unless the locked brief names them. Light or dark comes from the use scene, not the category. Use the fewest type families that make the hierarchy unmistakable.
 
@@ -106,6 +110,8 @@ Walk the built work, not the intention. A clean linter is a floor, not a pass.
 Look at the rendered result at the sizes it ships. Batch what one look shows, then look again. Do not screenshot after every tweak. A single still is not a motion review.
 
 - Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow, and at 320 again with a larger browser font size (text zoom) for broken numbers, clipped labels, and a page that grows wider.
+- For web, run `bash "<skill-root>/scripts/render_check.sh" <file.html|url> <project>/shots`. Add `--cards` for story or swipe pages, `--click SEL` or `--next KEY` to step. Open the PNGs. Playwright captures 1440x900, 390x844, 320x640, and 390 reduced-motion, and prints overflow plus page/console errors. Chrome/Chromium fallbacks capture first viewports only, with no card stepping, overflow probe, or reduced-motion; report those missing checks.
+- Google Fonts need network at view time. Download woff2 into the project if offline delivery matters.
 - Walk the real path with pointer and keyboard. Confirm hover, focus, active, disabled, loading, empty, and error.
 - Confirm reduced-motion and no-JS: the page stays complete and nothing stays hidden.
 - Confirm tap targets on phone (about 44px, with space around them) and that hover motion is not required to use the control.
@@ -113,7 +119,7 @@ Look at the rendered result at the sizes it ships. Batch what one look shows, th
 - Theme the default browser surfaces. Check text on images and overlays, not only on flat color.
 - Fix overflow, overlap, broken animation, contrast, and missing states before calling the work done. Report stand-ins and any check you could not run.
 
-If the user later corrects the work, turn each correction into a class-level rule with the user's reason (mark a guessed reason as inferred and confirm it). Write it into the style profile or DESIGN.md only after approval. A mechanical check beats a vague sentence. Do not add rules the user did not express.
+If the user later corrects the work, turn each correction into a class-level rule with the user's reason (mark a guessed reason as inferred and confirm it). Propose the rule, then write it into the style profile or DESIGN.md only after the user approves. A mechanical check beats a vague sentence. Do not add rules the user did not express.
 
 ## Credits and licenses
 

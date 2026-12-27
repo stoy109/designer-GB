@@ -1,6 +1,6 @@
 # Slides motion
 
-Load from `../SKILL.md`. Deck construction still lives in [../../slides/SKILL.md](../../slides/SKILL.md). This file covers transitions and object motion only.
+Load from `../guide.md`. Deck construction still lives in [../../slides/guide.md](../../slides/guide.md). This file covers transitions and object motion only.
 
 ## One family per deck
 

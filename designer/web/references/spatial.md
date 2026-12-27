@@ -1,6 +1,6 @@
 # Spatial / motion-first
 
-Load from `../SKILL.md` when scroll, snap, or shared-element transitions carry the story. Default markup is complete and static. Motion is an enhancement.
+Load from `../guide.md` when scroll, snap, or shared-element transitions carry the story. Default markup is complete and static. Motion is an enhancement.
 
 ## 1. Sticky scroll-driven chapter
 

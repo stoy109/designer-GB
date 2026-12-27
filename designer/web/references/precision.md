@@ -1,6 +1,6 @@
 # Precision / instrument
 
-Load from `../SKILL.md` when the surface is a dense tool, dashboard, or instrument panel. Copy these recipes; adapt tokens to the locked spec.
+Load from `../guide.md` when the surface is a dense tool, dashboard, or instrument panel. Copy these recipes; adapt tokens to the locked spec.
 
 ## 1. Joined 12-col 1px-gap instrument panel
 

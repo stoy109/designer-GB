@@ -1,14 +1,8 @@
----
-name: designer-web
-description: >-
-  Use when designing or building web pages, landing pages, dashboards, or UIs
-  in HTML/CSS/JS or Tailwind. Loads shared CSS rules and one direction recipe.
----
 # Web
 
-Load this file for web surfaces. Then load **one** direction recipe from the table. Do not load poster, slides, or Compose skills unless that is also the deliverable.
+Load this file for web surfaces. Then load **one** direction recipe from the table. Do not load poster, slides, or Compose guides unless that is also the deliverable.
 
-Also read `../style-profile.md` if not already loaded. Spec and critique still use `../references/anti-slop.md`. At critique of web code, load `../references/web-checklist.md`. When motion matters, also load [../motion/SKILL.md](../motion/SKILL.md).
+Also read `../style-profile.md` if not already loaded. Spec and critique still use `../references/anti-slop.md`. At critique of web code, load `../references/web-checklist.md`. When motion matters, also load [../motion/guide.md](../motion/guide.md). If the page contains a real-time 3D scene or a rendered 3D asset, also load [../3d/guide.md](../3d/guide.md).
 
 ## Direction router
 
