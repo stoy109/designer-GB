@@ -8,7 +8,7 @@ description: >-
 
 Load this file for web surfaces. Then load **one** direction recipe from the table. Do not load poster, slides, or Compose skills unless that is also the deliverable.
 
-Also read `../style-profile.md` if not already loaded. Spec and critique still use `../references/anti-slop.md`. At critique of web code, load `../references/web-checklist.md`.
+Also read `../style-profile.md` if not already loaded. Spec and critique still use `../references/anti-slop.md`. At critique of web code, load `../references/web-checklist.md`. When motion matters, also load [../motion/SKILL.md](../motion/SKILL.md).
 
 ## Direction router
 

@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+"""Analyze beats, downbeats, and section flow into compact audio-map.json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import wave
+from datetime import datetime, timezone
+from typing import Any
+
+SCHEMA_VERSION = 1
+ENERGY_HZ = 10
+HOP = 512
+ANALYSIS_SR = 22050
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"error: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def need(module: str, pip_name: str | None = None) -> Any:
+    try:
+        return __import__(module)
+    except ImportError:
+        hint = pip_name or module
+        die(
+            f"optional dependency '{module}' is not installed. "
+            f"Install with: pip install {hint}"
+        )
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description="Tier 1 (librosa) / optional Tier 2 (beat-this) audio analysis."
+    )
+    p.add_argument("audio", help="input audio file")
+    p.add_argument("--out", default="audio-map.json", help="output audio-map.json path")
+    p.add_argument("--tier", type=int, choices=(1, 2), default=1, help="1=librosa, 2=beat-this + librosa features")
+    p.add_argument("--checkpoint", default="final0", help="beat-this checkpoint (final0 or small0)")
+    p.add_argument("--plots", default="", help="directory for overview/detail PNGs")
+    p.add_argument("--click", default="", help="optional click-track WAV path")
+    p.add_argument("--overrides", default="", help="JSON overrides for bpm/beats/downbeats/sections")
+    p.add_argument("--sections", default="", help="optional JSON list of labeled sections to import")
+    p.add_argument("--time-signature", default="4/4", help="meter used for downbeat heuristic")
+    p.add_argument("--sr", type=int, default=ANALYSIS_SR, help="analysis sample rate")
+    return p.parse_args()
+
+
+def ffmpeg_decode(src: str, dst: str, sr: int) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        die("ffmpeg is required to decode audio to canonical WAV")
+    cmd = [
+        ffmpeg, "-y", "-i", src,
+        "-ac", "1", "-ar", str(sr), "-sample_fmt", "s16",
+        dst,
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        err = (proc.stderr or "").strip().splitlines()
+        tail = err[-1] if err else "unknown ffmpeg error"
+        die(f"ffmpeg decode failed: {tail}")
+
+
+def load_wav_mono(path: str) -> tuple[Any, int]:
+    np = need("numpy")
+    with wave.open(path, "rb") as wf:
+        sr = wf.getframerate()
+        n = wf.getnframes()
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(n)
+    if sw != 2:
+        die("canonical WAV must be 16-bit PCM")
+    data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        data = data.reshape(-1, ch).mean(axis=1)
+    return data, sr
+
+
+def round_list(xs: list[float], nd: int = 3) -> list[float]:
+    return [round(float(x), nd) for x in xs]
+
+
+def median(xs: list[float]) -> float | None:
+    if not xs:
+        return None
+    s = sorted(xs)
+    m = len(s) // 2
+    if len(s) % 2:
+        return s[m]
+    return 0.5 * (s[m - 1] + s[m])
+
+
+def bpm_from_beats(beats: list[float]) -> float | None:
+    if len(beats) < 2:
+        return None
+    ibi = [b - a for a, b in zip(beats, beats[1:]) if b > a]
+    med = median(ibi)
+    if not med or med <= 0:
+        return None
+    return round(60.0 / med, 2)
+
+
+def meter_beats(sig: str) -> int:
+    try:
+        num = int(str(sig).split("/")[0])
+        return max(1, num)
+    except (TypeError, ValueError):
+        return 4
+
+
+def nearest_index(times: list[float], t: float) -> int:
+    best_i, best_d = 0, float("inf")
+    for i, x in enumerate(times):
+        d = abs(x - t)
+        if d < best_d:
+            best_i, best_d = i, d
+    return best_i
+
+
+def heuristic_downbeats(
+    beats: list[float],
+    onset_times: list[float],
+    onset_env: list[float],
+    meter: int,
+) -> list[float]:
+    if not beats:
+        return []
+    scores = [0.0] * meter
+    for i, bt in enumerate(beats):
+        idx = nearest_index(onset_times, bt) if onset_times else 0
+        strength = onset_env[idx] if onset_env and idx < len(onset_env) else 1.0
+        scores[i % meter] += strength
+    phase = max(range(meter), key=lambda p: scores[p])
+    return [beats[i] for i in range(phase, len(beats), meter)]
+
+
+def foote_novelty(features: Any, kernel: int) -> Any:
+    np = need("numpy")
+    n = features.shape[0]
+    if n < 4:
+        return np.zeros(n)
+    # cosine self-similarity
+    norms = np.linalg.norm(features, axis=1, keepdims=True) + 1e-9
+    unit = features / norms
+    ssm = unit @ unit.T
+    k = max(2, min(kernel, n // 2))
+    checker = np.ones((2 * k, 2 * k))
+    checker[:k, k:] = -1
+    checker[k:, :k] = -1
+    # gaussian taper
+    ax = np.linspace(-1, 1, 2 * k)
+    g = np.exp(-0.5 * (ax[:, None] ** 2 + ax[None, :] ** 2) / 0.4)
+    checker *= g
+    novelty = np.zeros(n)
+    for i in range(k, n - k):
+        patch = ssm[i - k : i + k, i - k : i + k]
+        if patch.shape == checker.shape:
+            novelty[i] = float(np.sum(patch * checker))
+    novelty = np.maximum(novelty, 0)
+    if novelty.max() > 0:
+        novelty /= novelty.max()
+    return novelty
+
+
+def peak_pick(novelty: Any, min_sep: int, thresh: float = 0.28) -> list[int]:
+    peaks: list[int] = []
+    n = len(novelty)
+    for i in range(1, n - 1):
+        if novelty[i] >= thresh and novelty[i] >= novelty[i - 1] and novelty[i] >= novelty[i + 1]:
+            if not peaks or i - peaks[-1] >= min_sep:
+                peaks.append(i)
+            elif novelty[i] > novelty[peaks[-1]]:
+                peaks[-1] = i
+    return peaks
+
+
+def label_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not sections:
+        return sections
+    energies = [float(s.get("energy") or 0) for s in sections]
+    max_e = max(energies) if energies else 0
+    n = len(sections)
+    for i, sec in enumerate(sections):
+        if sec.get("label"):
+            continue
+        e = energies[i]
+        if i == 0:
+            sec["label"] = "intro"
+        elif i == n - 1:
+            sec["label"] = "outro"
+        elif max_e > 0 and e >= 0.85 * max_e:
+            prev = energies[i - 1] if i else e
+            sec["label"] = "drop" if e > prev * 1.15 else "chorus"
+        elif i + 1 < n and energies[i + 1] >= 0.85 * max_e and e < energies[i + 1]:
+            sec["label"] = "buildup"
+        elif max_e > 0 and e <= 0.45 * max_e:
+            sec["label"] = "bridge"
+        else:
+            sec["label"] = "verse"
+    return sections
+
+
+def apply_overrides(amap: dict[str, Any], path: str) -> None:
+    with open(path, encoding="utf-8") as f:
+        ov = json.load(f)
+    for key in ("bpm", "time_signature", "beats", "downbeats", "onsets", "sections", "cue_points"):
+        if key in ov:
+            amap[key] = ov[key]
+    if "drop_time" in ov:
+        amap.setdefault("analysis", {})["drop_time"] = ov["drop_time"]
+    amap.setdefault("analysis", {})["overrides"] = os.path.basename(path)
+
+
+def import_sections(amap: dict[str, Any], path: str) -> None:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    sections = data["sections"] if isinstance(data, dict) and "sections" in data else data
+    if not isinstance(sections, list):
+        die("--sections must be a JSON list or an object with a sections list")
+    amap["sections"] = sections
+
+
+def rebuild_cues(amap: dict[str, Any]) -> None:
+    cues = []
+    for sec in amap.get("sections") or []:
+        cues.append({"t": round(float(sec["start"]), 3), "kind": "section", "label": sec.get("label") or "section"})
+    for t in amap.get("downbeats") or []:
+        cues.append({"t": round(float(t), 3), "kind": "downbeat", "label": "downbeat"})
+    cues.sort(key=lambda c: (c["t"], 0 if c["kind"] == "section" else 1))
+    amap["cue_points"] = cues
+
+
+def write_click(path: str, duration: float, beats: list[float], downbeats: list[float], sr: int = 22050) -> None:
+    np = need("numpy")
+    n = max(1, int(duration * sr) + 1)
+    audio = np.zeros(n, dtype=np.float32)
+    downset = {round(t, 3) for t in downbeats}
+
+    def blip(t: float, freq: float, amp: float) -> None:
+        start = int(t * sr)
+        length = int(0.03 * sr)
+        if start >= n:
+            return
+        tt = np.arange(length) / sr
+        env = np.exp(-tt * 40)
+        tone = (amp * env * np.sin(2 * math.pi * freq * tt)).astype(np.float32)
+        end = min(n, start + length)
+        audio[start:end] += tone[: end - start]
+
+    for t in beats:
+        if round(t, 3) in downset:
+            blip(t, 1500, 0.7)
+        else:
+            blip(t, 1000, 0.4)
+    pcm = np.clip(audio, -1, 1)
+    pcm_i16 = (pcm * 32767).astype(np.int16)
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm_i16.tobytes())
+
+
+def plot_maps(
+    plots_dir: str,
+    y: Any,
+    sr: int,
+    amap: dict[str, Any],
+    drop_time: float | None,
+) -> list[str]:
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("warning: matplotlib not installed; skipped verification PNGs", file=sys.stderr)
+        return []
+    np = need("numpy")
+    os.makedirs(plots_dir, exist_ok=True)
+    duration = len(y) / sr
+    times = np.arange(len(y)) / sr
+    written: list[str] = []
+
+    def draw(ax: Any, t0: float, t1: float, title: str) -> None:
+        mask = (times >= t0) & (times <= t1)
+        ax.plot(times[mask], y[mask], color="#334155", linewidth=0.4)
+        for t in amap.get("beats") or []:
+            if t0 <= t <= t1:
+                ax.axvline(t, color="#94a3b8", linewidth=0.4, alpha=0.7)
+        for t in amap.get("downbeats") or []:
+            if t0 <= t <= t1:
+                ax.axvline(t, color="#b45309", linewidth=0.9)
+        for sec in amap.get("sections") or []:
+            s, e = float(sec["start"]), float(sec["end"])
+            if e < t0 or s > t1:
+                continue
+            ax.axvspan(max(s, t0), min(e, t1), color="#0f766e", alpha=0.08)
+            ax.text(max(s, t0) + 0.05, 0.85, str(sec.get("label") or ""), fontsize=7, color="#0f766e")
+        ax.set_xlim(t0, t1)
+        ax.set_ylim(-1.05, 1.05)
+        ax.set_title(title, fontsize=9)
+        ax.set_xlabel("s")
+
+    fig, ax = plt.subplots(figsize=(12, 3.2), dpi=110)
+    draw(ax, 0, duration, "overview")
+    overview = os.path.join(plots_dir, "overview.png")
+    fig.tight_layout()
+    fig.savefig(overview)
+    plt.close(fig)
+    written.append(overview)
+
+    windows = {
+        "start": 0.0,
+        "mid": max(0.0, duration / 2 - 4),
+        "end": max(0.0, duration - 8),
+    }
+    if drop_time is None:
+        for sec in amap.get("sections") or []:
+            if sec.get("label") in ("drop", "chorus"):
+                drop_time = float(sec["start"])
+                break
+    if drop_time is not None:
+        windows["drop"] = max(0.0, min(duration - 8, drop_time - 1))
+    for name, t0 in windows.items():
+        fig, ax = plt.subplots(figsize=(10, 2.8), dpi=110)
+        draw(ax, t0, min(duration, t0 + 8), f"{name} 8s")
+        path = os.path.join(plots_dir, f"detail-{name}.png")
+        fig.tight_layout()
+        fig.savefig(path)
+        plt.close(fig)
+        written.append(path)
+    return written
+
+
+def analyze_tier1(y: Any, sr: int, time_signature: str) -> dict[str, Any]:
+    librosa = need("librosa")
+    np = need("numpy")
+    y_harm, y_perc = librosa.effects.hpss(y)
+    onset_perc = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=HOP)
+    onset_full = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP)
+    onset_env = 0.5 * onset_perc + 0.5 * onset_full
+    tempo, beat_frames = librosa.beat.beat_track(
+        y=y,
+        sr=sr,
+        onset_envelope=onset_env,
+        hop_length=HOP,
+        trim=False,
+    )
+    if hasattr(tempo, "__len__"):
+        tempo = float(tempo[0]) if len(tempo) else None
+    else:
+        tempo = float(tempo) if tempo else None
+    beat_times = librosa.frames_to_time(beat_frames, sr=sr, hop_length=HOP).tolist()
+    onset_frames = librosa.onset.onset_detect(
+        onset_envelope=onset_env, sr=sr, hop_length=HOP, units="frames"
+    )
+    onset_times = librosa.frames_to_time(onset_frames, sr=sr, hop_length=HOP).tolist()
+    frame_times = librosa.frames_to_time(np.arange(len(onset_env)), sr=sr, hop_length=HOP).tolist()
+    meter = meter_beats(time_signature)
+    downbeats = heuristic_downbeats(beat_times, frame_times, onset_env.tolist(), meter)
+
+    rms = librosa.feature.rms(y=y, hop_length=HOP)[0]
+    centroid = librosa.feature.spectral_centroid(y=y, sr=sr, hop_length=HOP)[0]
+    flux = onset_full
+    chroma = librosa.feature.chroma_cqt(y=y_harm, sr=sr, hop_length=HOP)
+    mfcc = librosa.feature.mfcc(y=y, sr=sr, hop_length=HOP, n_mfcc=13)
+
+    duration = len(y) / sr
+    bpm = bpm_from_beats(beat_times) or (round(tempo, 2) if tempo else None)
+    bar_dur = (60.0 / bpm) * meter if bpm else 2.0
+    n_bars = max(1, int(math.ceil(duration / bar_dur)))
+    feats = []
+    energies = []
+    for i in range(n_bars):
+        t0, t1 = i * bar_dur, min(duration, (i + 1) * bar_dur)
+        f0 = int(librosa.time_to_frames(t0, sr=sr, hop_length=HOP))
+        f1 = max(f0 + 1, int(librosa.time_to_frames(t1, sr=sr, hop_length=HOP)))
+        sl = slice(f0, min(f1, len(rms)))
+        row = [
+            float(np.mean(rms[sl])),
+            float(np.mean(centroid[sl])) / 4000.0,
+            float(np.mean(flux[sl])),
+        ]
+        row.extend(float(x) for x in np.mean(chroma[:, sl], axis=1))
+        row.extend(float(x) for x in np.mean(mfcc[:, sl], axis=1))
+        feats.append(row)
+        energies.append(float(np.mean(rms[sl])))
+    feat_arr = np.asarray(feats, dtype=np.float32)
+    novelty = foote_novelty(feat_arr, kernel=4)
+    novelty2 = foote_novelty(feat_arr, kernel=8)
+    novelty = 0.6 * novelty + 0.4 * novelty2
+    min_sep = max(2, int(round(8.0 / bar_dur)))  # ~8s
+    peaks = peak_pick(novelty, min_sep=min_sep)
+    bounds = [0.0] + [min(duration, p * bar_dur) for p in peaks] + [duration]
+    # unique sorted
+    clean = []
+    for b in bounds:
+        if not clean or b - clean[-1] > 0.4:
+            clean.append(b)
+    if clean[-1] != duration:
+        clean.append(duration)
+    sections = []
+    for a, b in zip(clean, clean[1:]):
+        i0 = min(n_bars - 1, int(a / bar_dur))
+        i1 = min(n_bars, max(i0 + 1, int(math.ceil(b / bar_dur))))
+        energy = float(np.mean(energies[i0:i1])) if energies else 0.0
+        sections.append({"start": round(a, 3), "end": round(b, 3), "label": "", "energy": round(energy, 4)})
+    sections = label_sections(sections)
+
+    # energy curve @ 10 Hz
+    hop_e = max(1, int(round(sr / ENERGY_HZ)))
+    rms_e = librosa.feature.rms(y=y, hop_length=hop_e, frame_length=hop_e * 2)[0]
+    energy_curve = {
+        "hz": ENERGY_HZ,
+        "t0": 0.0,
+        "rms": [round(float(x), 4) for x in rms_e.tolist()],
+    }
+    drop_time = None
+    for sec in sections:
+        if sec["label"] in ("drop", "chorus"):
+            drop_time = sec["start"]
+            break
+    return {
+        "bpm": bpm,
+        "beats": round_list(beat_times),
+        "downbeats": round_list(downbeats),
+        "onsets": round_list(onset_times),
+        "energy_curve": energy_curve,
+        "sections": sections,
+        "drop_time": drop_time,
+        "engine": f"librosa-{getattr(librosa, '__version__', '?')}",
+    }
+
+
+def analyze_tier2(audio_path: str, checkpoint: str) -> tuple[list[float], list[float]]:
+    try:
+        from beat_this.inference import File2Beats
+    except ImportError:
+        die(
+            "tier 2 requires beat-this. Install with: pip install beat-this "
+            "(and torch). Use --checkpoint small0 for a quicker preview."
+        )
+    tracker = File2Beats(checkpoint_path=checkpoint, device="cpu", dbn=False)
+    beats, downbeats = tracker(audio_path)
+    return [float(x) for x in beats], [float(x) for x in downbeats]
+
+
+def summarize(amap: dict[str, Any], plots: list[str]) -> None:
+    src = amap.get("source") or {}
+    print(
+        "audio-map: "
+        f"dur={src.get('duration_s')}s bpm={amap.get('bpm')} "
+        f"beats={len(amap.get('beats') or [])} "
+        f"downbeats={len(amap.get('downbeats') or [])} "
+        f"onsets={len(amap.get('onsets') or [])} "
+        f"sections={len(amap.get('sections') or [])} "
+        f"tier={(amap.get('analysis') or {}).get('tier')}"
+    )
+    labels = [s.get("label") for s in (amap.get("sections") or [])]
+    if labels:
+        print("sections: " + ", ".join(str(x) for x in labels))
+    if plots:
+        print("plots: " + ", ".join(plots))
+    print("check: half/double-time, downbeat phase, drift, section bounds; fix with --overrides")
+
+
+def main() -> None:
+    args = parse_args()
+    if not os.path.isfile(args.audio):
+        die(f"audio file not found: {args.audio}")
+
+    with tempfile.TemporaryDirectory(prefix="motion-audio-") as tmp:
+        wav_path = os.path.join(tmp, "canonical.wav")
+        ffmpeg_decode(args.audio, wav_path, args.sr)
+        y, sr = load_wav_mono(wav_path)
+        duration = len(y) / float(sr)
+        tier1 = analyze_tier1(y, sr, args.time_signature)
+        beats = tier1["beats"]
+        downbeats = tier1["downbeats"]
+        bpm = tier1["bpm"]
+        engine = tier1["engine"]
+        if args.tier == 2:
+            t2_beats, t2_downs = analyze_tier2(wav_path, args.checkpoint)
+            if t2_beats:
+                beats = round_list(t2_beats)
+                downbeats = round_list(t2_downs) if t2_downs else downbeats
+                bpm = bpm_from_beats(beats) or bpm
+                engine = f"beat-this:{args.checkpoint}+{tier1['engine']}"
+
+        amap: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "source": {
+                "path": os.path.abspath(args.audio),
+                "duration_s": round(duration, 3),
+                "sample_rate": sr,
+                "channels": 1,
+            },
+            "analysis": {
+                "tier": args.tier,
+                "engine": engine,
+                "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "drop_time": tier1.get("drop_time"),
+            },
+            "bpm": bpm,
+            "time_signature": args.time_signature,
+            "beats": beats,
+            "downbeats": downbeats,
+            "onsets": tier1["onsets"],
+            "energy_curve": tier1["energy_curve"],
+            "sections": tier1["sections"],
+            "cue_points": [],
+            "lyrics_meta": None,
+            "lyrics": [],
+        }
+        if args.sections:
+            import_sections(amap, args.sections)
+        if args.overrides:
+            apply_overrides(amap, args.overrides)
+            if amap.get("beats") and not args.overrides:
+                pass
+            if amap.get("bpm") is None:
+                amap["bpm"] = bpm_from_beats(amap.get("beats") or [])
+        rebuild_cues(amap)
+
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(amap, f, separators=(",", ":"), ensure_ascii=True)
+
+        plots: list[str] = []
+        plots_dir = args.plots or os.path.join(os.path.dirname(os.path.abspath(args.out)) or ".", "audio-plots")
+        drop_time = (amap.get("analysis") or {}).get("drop_time")
+        plots = plot_maps(plots_dir, y, sr, amap, drop_time)
+        if args.click:
+            write_click(args.click, duration, amap.get("beats") or [], amap.get("downbeats") or [], sr=sr)
+            print(f"click: {args.click}")
+        summarize(amap, plots)
+        print(f"wrote: {args.out}")
+
+
+if __name__ == "__main__":
+    main()

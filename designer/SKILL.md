@@ -2,7 +2,7 @@
 name: designer
 description: >-
   Use for any visual job (web/UI, posters, social graphics, slides, Android
-  Compose, motion/video) or when asked to design, redesign, restyle, make a
+  Compose, motion across web/slides/video/audio/lyrics) or when asked to design, redesign, restyle, make a
   page/site/UI look good, or says "desain", "skill designer", "bikin UI".
   Routes to a domain skill after a short shared workflow.
 ---
@@ -24,7 +24,7 @@ Load lazily. Read `style-profile.md` every job. After routing, load **only** the
 3. **References.** 2-4 from `references/catalog.md`, plus https://recent.design/ and https://60fps.design/. Never invent a source.
 4. **Spec.** Fill `references/anti-slop.md` section 2, including the story. Wait for a lock unless the user said "build now."
 5. **Build** the spec with that domain skill's steps.
-6. **Motion.** Anti-slop section 3, or `motion/SKILL.md` when motion/video is the job.
+6. **Motion.** Anti-slop section 3, or `motion/SKILL.md` when motion, slides-in-motion, video, beat-sync, or lyric-sync is the job.
 7. **Critique.** Anti-slop section 4. Web code also loads `references/web-checklist.md`.
 8. **Verify.** 1440 + 390 (+320), keyboard/focus, reduced motion, contrast.
 9. **Learn.** After the user reacts, add a rule to `style-profile.md`. Mark guesses "(inferred, confirm)".
@@ -37,7 +37,7 @@ Load lazily. Read `style-profile.md` every job. After routing, load **only** the
 | Posters, flyers, social graphics | [poster/SKILL.md](poster/SKILL.md) |
 | Slide decks | [slides/SKILL.md](slides/SKILL.md) |
 | Android Jetpack Compose UI | [android-compose/SKILL.md](android-compose/SKILL.md) |
-| Motion, mograph, lyric or long-form video | [motion/SKILL.md](motion/SKILL.md) |
+| Motion: web, slides, video, audio beat/flow, synced lyrics | [motion/SKILL.md](motion/SKILL.md) |
 
 Mixed jobs: load the primary surface skill, then `motion/SKILL.md` only if motion is the deliverable.
 
