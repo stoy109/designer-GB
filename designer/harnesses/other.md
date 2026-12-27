@@ -2,10 +2,6 @@
 
 Follow the root workflow using the equivalent tools available in this session. Run bundled scripts with the shell, using absolute paths to the skill directory. Open rendered images with an image-capable tool. If none exists, report that visual review was not done. If a permission blocks a step, use the harness's normal approval flow or a fallback. Do not change permission settings. If Blender, Canva, Jitter, HyperFrames, Figma, or a browser render check is missing, follow the capability matrix in the root `SKILL.md`.
 
-## Gemini CLI
-
-Reads `~/.agents/skills/` and project `.agents/skills/`. Activation uses `activate_skill` and asks for consent, then adds the skill directory to allowed paths.
-
 ## GitHub Copilot
 
 Project skills: `.github/skills/`, `.claude/skills/`, `.agents/skills/`. Personal: `~/.copilot/skills/`, `~/.agents/skills/`. Availability differs by surface. Do not assume a personal local skill exists in Copilot cloud.

@@ -11,7 +11,7 @@ designer/
 ├── scripts/
 │   ├── render_check.sh
 │   └── render_check.py
-├── harnesses/                  # Codex, Claude Code, Cursor, OpenCode, other
+├── harnesses/                  # Codex, Claude Code, Cursor, OpenCode, Antigravity, other
 ├── references/
 │   ├── anti-slop.md            # phase index + license credits
 │   ├── anti-slop-spec.md       # spec, before build
@@ -64,7 +64,7 @@ ln -s ~/.local/share/designer-GB/designer ~/.agents/skills/designer
 ln -s ../../.agents/skills/designer ~/.claude/skills/designer
 ```
 
-If either destination already exists, save any changes to its `style-profile.md` and move the old installation aside before linking. `~/.agents/skills/designer` is the shared install. It replaces copies under the deprecated Codex path `~/.codex/skills/designer`. Do not create extra links for Codex, Cursor, OpenCode, Gemini, Copilot, or Devin by default.
+If either destination already exists, save any changes to its `style-profile.md` and move the old installation aside before linking. `~/.agents/skills/designer` is the shared install. It replaces copies under the deprecated Codex path `~/.codex/skills/designer`. Do not create extra links for Codex, Cursor, OpenCode, Antigravity, Copilot, or Devin by default.
 
 | Harness | Invoke |
 | --- | --- |
@@ -72,8 +72,9 @@ If either destination already exists, save any changes to its `style-profile.md`
 | Claude Code | `/designer` |
 | Cursor | `/designer` |
 | OpenCode | `@designer` |
+| Antigravity (`agy`) | `/designer` |
 
-Gemini CLI, GitHub Copilot, Devin (formerly Windsurf), and Kiro CLI 3.7.1+ also read `~/.agents/skills/`.
+GitHub Copilot, Devin (formerly Windsurf), and Kiro CLI 3.7.1+ also read `~/.agents/skills/`. Antigravity App and CLI: [designer/harnesses/antigravity.md](designer/harnesses/antigravity.md).
 
 To use the skill in a cloud agent, commit a copy of `designer/` to the project's `.agents/skills/designer`. For Claude Code cloud sessions, also add `.claude/skills/designer` as a relative symlink to `../../.agents/skills/designer`.
 
