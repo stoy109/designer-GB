@@ -18,7 +18,10 @@ designer/
 ├── poster/SKILL.md
 ├── slides/SKILL.md
 ├── android-compose/SKILL.md
-├── motion/SKILL.md
+├── motion/
+│   ├── SKILL.md                # cross-medium motion router
+│   ├── references/             # web, slides, video, audio, lyrics
+│   └── scripts/                # analyze_audio, align_lyrics, export_cues
 └── codex/
     ├── SKILL.md                # Codex router to the same domain skills
     └── scripts/                # render_check.sh / render_check.py
@@ -32,9 +35,11 @@ designer/
 | Posters, flyers, social graphics | [designer/poster/SKILL.md](designer/poster/SKILL.md) |
 | Slide decks | [designer/slides/SKILL.md](designer/slides/SKILL.md) |
 | Android Jetpack Compose | [designer/android-compose/SKILL.md](designer/android-compose/SKILL.md) |
-| Motion, mograph, video | [designer/motion/SKILL.md](designer/motion/SKILL.md) |
+| Motion: web, slides, video, audio beat/flow, synced lyrics | [designer/motion/SKILL.md](designer/motion/SKILL.md) |
 
 Web work then loads one recipe: `designer/web/references/kinetic.md`, `designer/web/references/tactile.md`, `designer/web/references/precision.md`, or `designer/web/references/spatial.md`.
+
+`designer/motion/` routes one medium at a time (web, slides, video, audio analysis, lyric sync). CLI scripts under `designer/motion/scripts/` write compact `audio-map.json` and cue exports; do not paste full JSON into chat.
 
 If you are Codex, follow `designer/codex/SKILL.md`. It uses the same domain folders, style profile, and references.
 

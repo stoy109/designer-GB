@@ -6,7 +6,7 @@ description: >-
 ---
 # Slides
 
-Load this file for decks. Read `../style-profile.md` if needed. Default for the user: Google Slides on a proper theme/master. Explain master setup before building. Do not load web recipes unless the deck is an HTML site.
+Load this file for decks. Read `../style-profile.md` if needed. Default for the user: Google Slides on a proper theme/master. Explain master setup before building. Do not load web recipes unless the deck is an HTML site. When slide transitions or Morph/Magic Move matter, also load [../motion/SKILL.md](../motion/SKILL.md).
 
 ## Shared deck rules
 - One idea per slide. If a slide needs two headlines, split it.

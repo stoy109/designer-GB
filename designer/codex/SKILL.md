@@ -2,7 +2,7 @@
 name: designer-codex
 description: >-
   Use when Codex (OpenAI Codex CLI) is doing a visual job: web/UI, posters,
-  slides, Android Compose, or motion/video. Same routing as the main designer
+  slides, Android Compose, or cross-medium motion. Same routing as the main designer
   skill, with Codex render-check and sandbox notes.
 ---
 # Designer (Codex)
@@ -23,7 +23,7 @@ If the user's brief has no story, mood, or flow, ask one short question for it (
 | Posters, flyers, social graphics | [../poster/SKILL.md](../poster/SKILL.md) |
 | Slide decks | [../slides/SKILL.md](../slides/SKILL.md) |
 | Android Jetpack Compose UI | [../android-compose/SKILL.md](../android-compose/SKILL.md) |
-| Motion, mograph, lyric or long-form video | [../motion/SKILL.md](../motion/SKILL.md) |
+| Motion: web, slides, video, audio beat/flow, synced lyrics | [../motion/SKILL.md](../motion/SKILL.md) |
 
 ## 1. Non-negotiables (from the style profile)
 - The layout tells a story. Visual choices say something, not just look nice.
