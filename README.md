@@ -2,63 +2,84 @@
 
 A design-partner agent skill plus style preferences.
 
-The main skill is a lean router. It loads `style-profile.md` every job, then opens **one** domain folder. Each domain `SKILL.md` carries the implementation steps for that surface, so unused recipes stay out of context.
+The skill has one entry point: `designer/SKILL.md`. It loads `style-profile.md` every job, reads only the active harness notes, then opens the domain `guide.md` files the job needs. Nested domain files are guides, not extra skills.
 
 ```
 designer/
-├── SKILL.md                    # router: workflow + which domain to load
+├── SKILL.md                    # sole skill entry: workflow + routing
 ├── style-profile.md            # the user's taste profile
+├── scripts/
+│   ├── render_check.sh
+│   └── render_check.py
+├── harnesses/                  # Codex, Claude Code, Cursor, OpenCode, other
 ├── references/
 │   ├── anti-slop.md            # spec, motion gate, critique
 │   ├── web-checklist.md        # web-code audit
 │   └── catalog.md              # live reference catalog
 ├── web/
-│   ├── SKILL.md
+│   ├── guide.md
 │   └── references/             # kinetic, tactile, precision, spatial recipes
-├── poster/SKILL.md
-├── slides/SKILL.md
-├── android-compose/SKILL.md
+├── poster/guide.md
+├── slides/guide.md
+├── android-compose/guide.md
 ├── motion/
-│   ├── SKILL.md                # cross-medium motion router
+│   ├── guide.md                # cross-medium motion router
 │   ├── references/             # web, slides, video, audio, lyrics
 │   └── scripts/                # analyze_audio, align_lyrics, export_cues
-└── codex/
-    ├── SKILL.md                # Codex router to the same domain skills
-    └── scripts/                # render_check.sh / render_check.py
+└── 3d/
+    ├── guide.md                # 3D router
+    ├── references/             # assets, blender, look, animation, web-3d
+    └── scripts/blender_check.py
 ```
 
 ## Routing
 
-| Job | Skill |
+| Job | Guide |
 | --- | --- |
-| Web pages, landing pages, dashboards, UIs | [designer/web/SKILL.md](designer/web/SKILL.md) |
-| Posters, flyers, social graphics | [designer/poster/SKILL.md](designer/poster/SKILL.md) |
-| Slide decks | [designer/slides/SKILL.md](designer/slides/SKILL.md) |
-| Android Jetpack Compose | [designer/android-compose/SKILL.md](designer/android-compose/SKILL.md) |
-| Motion: web, slides, video, audio beat/flow, synced lyrics | [designer/motion/SKILL.md](designer/motion/SKILL.md) |
+| Web pages, landing pages, dashboards, UIs | [designer/web/guide.md](designer/web/guide.md) |
+| Posters, flyers, social graphics | [designer/poster/guide.md](designer/poster/guide.md) |
+| Slide decks | [designer/slides/guide.md](designer/slides/guide.md) |
+| Android Jetpack Compose | [designer/android-compose/guide.md](designer/android-compose/guide.md) |
+| Motion: web, slides, video, audio beat/flow, synced lyrics | [designer/motion/guide.md](designer/motion/guide.md) |
+| 3D scenes, Blender renders, interactive 3D | [designer/3d/guide.md](designer/3d/guide.md) |
 
 Web work then loads one recipe: `designer/web/references/kinetic.md`, `designer/web/references/tactile.md`, `designer/web/references/precision.md`, or `designer/web/references/spatial.md`.
 
-`designer/motion/` routes one medium at a time (web, slides, video, audio analysis, lyric sync). CLI scripts under `designer/motion/scripts/` write compact `audio-map.json` and cue exports; do not paste full JSON into chat.
+Mixed jobs keep the primary surface guide loaded and add a supporting module, for example `web` + `3d` or `web` + `motion`.
 
-If you are Codex, follow `designer/codex/SKILL.md`. It uses the same domain folders, style profile, and references.
+`designer/motion/` routes one medium at a time. CLI scripts under `designer/motion/scripts/` write compact `audio-map.json` and cue exports; do not paste full JSON into chat.
 
 ## Install
 
-Copy the whole `designer/` folder into the harness skills directory:
+Clone the repository and link the skill into the shared skills directory. Claude Code also needs a link in its own skills directory.
 
-- Agents / generic: `~/.agents/skills/designer`
-- Codex: `~/.codex/skills/designer`
-- Claude: `~/.claude/skills/designer`
-- OpenCode: `~/.config/opencode/skills/designer`
+```bash
+git clone https://github.com/stoy109/designer-GB.git ~/.local/share/designer-GB
+mkdir -p ~/.agents/skills ~/.claude/skills
+ln -s ~/.local/share/designer-GB/designer ~/.agents/skills/designer
+ln -s ../../.agents/skills/designer ~/.claude/skills/designer
+```
 
-Or reference `designer/SKILL.md` from `AGENTS.md`.
+If either destination already exists, save any changes to its `style-profile.md` and move the old installation aside before linking. `~/.agents/skills/designer` is the shared install. It replaces copies under the deprecated Codex path `~/.codex/skills/designer`. Do not create extra links for Codex, Cursor, OpenCode, Gemini, Copilot, or Devin by default.
 
-Always-loaded files stay small: the router, then one domain skill. `references/anti-slop.md` loads at spec, motion, and critique. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
+| Harness | Invoke |
+| --- | --- |
+| Codex | `$designer` |
+| Claude Code | `/designer` |
+| Cursor | `/designer` |
+| OpenCode | `@designer` |
 
-`style-profile.md` is the user's taste. Read it every job and keep updating it.
+Gemini CLI, GitHub Copilot, Devin (formerly Windsurf), and Kiro CLI 3.7.1+ also read `~/.agents/skills/`.
 
-`codex/scripts/render_check.sh` is the local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
+To use the skill in a cloud agent, commit a copy of `designer/` to the project's `.agents/skills/designer`. For Claude Code cloud sessions, also add `.claude/skills/designer` as a relative symlink to `../../.agents/skills/designer`.
+
+Optional `AGENTS.md` line for projects that should always use the skill for visual tasks: "For visual design tasks, read and follow the designer skill at `~/.agents/skills/designer/SKILL.md`." Claude Code users who already have `CLAUDE.md` can import `@AGENTS.md`.
+
+Always-loaded files stay small: the router, the active harness file, then the domain guides the job needs. `references/anti-slop.md` loads at spec, motion, and critique. `references/web-checklist.md` loads only for web-code critique. Keep the license credits in those two files.
+
+`style-profile.md` is the user's taste. Read it every job. Preserve local edits before replacing an old install.
+
+`designer/scripts/render_check.sh` is the local headless render check (1440/390/320 + reduced-motion; `--cards` for story pages).
 
 ## How to prompt (give it a story)
 
@@ -88,5 +109,6 @@ This template paraphrases and condenses rules from:
 - [emilkowalski/skills](https://github.com/emilkowalski/skills), MIT License, Copyright (c) 2026 Emil Kowalski
 - [vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines), MIT License, Copyright (c) 2025 Vercel Labs. The web checklist uses the snapshot in [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) `skills/web-design-guidelines/references/command.md`.
 - [Dionisselami/thinkui](https://github.com/Dionisselami/thinkui) `thinkui-anti-slop` skill, MIT License, Copyright (c) 2026 Dionis S.
+- [arjun988/blender-skills](https://github.com/arjun988/blender-skills), MIT License, Copyright (c) 2026 blender-skills contributors. The 3D module paraphrases production checklists from that pack and does not copy its style stubs.
 
 The MIT copyright notices above must be kept when this file is copied. The Apache 2.0 portions are used under that license; see the Impeccable `LICENSE` and `NOTICE.md` for terms. This is a short derived workflow, not a substitute for those projects or their scripts.

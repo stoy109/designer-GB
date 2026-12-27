@@ -1,10 +1,10 @@
 # Audio beat and flow analysis
 
-Load from `../SKILL.md`. Run `../scripts/analyze_audio.py`. Do not paste the full `audio-map.json` into chat. Read the printed summary and the verification PNGs.
+Load from `../guide.md`. Run `../scripts/analyze_audio.py`. Do not paste the full `audio-map.json` into chat. Read the printed summary and the verification PNGs.
 
 ```bash
-python3 designer/motion/scripts/analyze_audio.py track.wav --out audio-map.json --plots ./audio-plots
-python3 designer/motion/scripts/analyze_audio.py track.wav --tier 2 --click click.wav --overrides overrides.json
+python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --out audio-map.json --plots ./audio-plots
+python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --tier 2 --click click.wav --overrides overrides.json
 ```
 
 ## Two-tier architecture (Linux / CPU)
@@ -31,7 +31,7 @@ python3 designer/motion/scripts/analyze_audio.py track.wav --tier 2 --click clic
 
 ## `audio-map.json` schema
 
-`schema_version`, `source`, `analysis`, `bpm` (nullable), `time_signature`, `beats`, `downbeats`, `onsets`, `energy_curve` @ 10Hz, `sections`, `cue_points`, `lyrics_meta`, `lyrics`.
+`schema_version` (currently `1`), `source` (`path`, `duration_s`, `sample_rate`, `channels`), `analysis` (`tier`, `engine`, `created_utc`, `drop_time`), `bpm` (nullable), `time_signature`, `beats`, `downbeats`, `onsets`, `energy_curve` (`hz`, `t0`, `rms` at 10 Hz; RMS is raw), `sections` (`start`, `end`, `label`, `energy`), `cue_points` (`t`, `kind`, `label`), `lyrics_meta`, `lyrics`.
 
 Write compact JSON. Print a concise summary only.
 

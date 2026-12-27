@@ -1,6 +1,6 @@
 # Web motion
 
-Load from `../SKILL.md`. Shared physics and the frequency gate live there. Spatial recipes: [../../web/references/spatial.md](../../web/references/spatial.md).
+Load from `../guide.md`. Shared physics and the frequency gate live there. Spatial recipes: [../../web/references/spatial.md](../../web/references/spatial.md).
 
 ## Decision ladder
 
@@ -24,22 +24,11 @@ el.animate(
   reduce
     ? [{ opacity: 0.6 }, { opacity: 1 }]
     : [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
-  { duration: reduce ? 120 : 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+  { duration: reduce ? 120 : 220, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "both" },
 );
 ```
 
-```css
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-```
-
-Keep opacity/color/state. Drop spatial travel. Skip View Transitions when reduced motion is on, or when keyboard navigation would delay focus.
+Under reduced motion, keep opacity, color, and meaningful state changes. Drop spatial travel, delays, and looping movement. Do not blanket-kill every animation to `0.01ms`; that also removes useful state feedback. Skip View Transitions when reduced motion is on, or when keyboard navigation would delay focus.
 
 Loops longer than 5s need a pause control and must stop when offscreen.
 
@@ -49,4 +38,4 @@ Render at **1440px** and **390px**. Capture frames mid-transition. Confirm reduc
 
 ## Optional audio-reactive sync
 
-If the page reacts to a track, load `audio-map.json` (from `../scripts/analyze_audio.py`). Drive CSS variables or Web Audio API `AnalyserNode` from beats/energy. Do not flash full-screen on every beat. Honor reduced motion: freeze reactive motion, keep the audio controls.
+If the page reacts to a track, load `audio-map.json` (from `../scripts/analyze_audio.py`). Drive CSS variables from `beats`, `downbeats`, and normalized `energy_curve.rms`. Use `AnalyserNode` only for live input with no precomputed map. Do not flash full-screen on every beat. Honor reduced motion: freeze reactive motion, keep the audio controls. If the page also has a 3D canvas, load [../../3d/references/animation.md](../../3d/references/animation.md).

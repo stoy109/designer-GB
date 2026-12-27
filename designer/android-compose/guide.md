@@ -1,12 +1,6 @@
----
-name: designer-android-compose
-description: >-
-  Use when designing or building Android Jetpack Compose UI, including motion,
-  haptics, shared transitions, playful switches, and geometric mascots.
----
 # Android Compose
 
-Load this file for Jetpack Compose UI. Read `../style-profile.md` if needed. Spec from `../references/anti-slop.md`. Do not load web CSS recipes. When motion matters, also load [../motion/SKILL.md](../motion/SKILL.md) for the shared frequency gate and reduced-motion rules.
+Load this file for Jetpack Compose UI. Read `../style-profile.md` if needed. Spec from `../references/anti-slop.md`. Do not load web CSS recipes. When motion matters, also load [../motion/guide.md](../motion/guide.md) for the shared frequency gate and reduced-motion rules.
 
 Material 3 is the base. Commit to the locked palette and type; do not ship default purple Material as the brand.
 

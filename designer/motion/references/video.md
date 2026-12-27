@@ -1,6 +1,6 @@
 # Video / mograph
 
-Load from `../SKILL.md`. Storyboard before rendering. Lock cuts and accents to `audio-map.json` and `lyrics.json` via `../scripts/export_cues.py`. Do not invent timings.
+Load from `../guide.md`. Storyboard before rendering. Lock cuts and accents to `audio-map.json` and `lyrics.json` via `../scripts/export_cues.py`. Do not invent timings. If the video uses Blender cameras or 3D objects, also load [../../3d/guide.md](../../3d/guide.md).
 
 ## Timeline conversion
 

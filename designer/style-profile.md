@@ -28,6 +28,7 @@ Living file. Update after every reaction or hand edit. "(inferred)" = not yet co
 
 ## Tools and formats
 - Web: design in Figma -> animate in Jitter -> code agent builds from scratch from the Figma frames.
+- 3D: prefer the user's assets or free low-poly kits, then kitbash. Keep an editable `.blend` when Blender is used.
 - Posters: Canva (so the user can edit). Decks: Google Slides on a proper theme/master (not Figma Slides); explain the theme setup before building.
 - The user may leave Figma elements static, planning to animate them in Jitter.
 - Ibadah lyric decks: the user's template, soprano lyrics only, Indonesian translation in the lower text box, right-aligned.

@@ -1,6 +1,6 @@
 # Tactile / toy-like
 
-Load from `../SKILL.md` when controls should feel pressable or the world is playful. Copy these recipes; adapt tokens to the locked spec.
+Load from `../guide.md` when controls should feel pressable or the world is playful. Copy these recipes; adapt tokens to the locked spec.
 
 ## 1. Spring token
 

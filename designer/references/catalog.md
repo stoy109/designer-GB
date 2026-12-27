@@ -2,7 +2,7 @@
 
 Load when picking references. Fetch 2-4 pages, write one takeaway each, then drop the page. Never copy a reference's code, copy, images, or signature device. Discovery: https://recent.design/ and https://60fps.design/.
 
-Verified live 26 Dec 2026.
+Verified live 26 Dec 2026. 3D entries verified 27 Dec 2026.
 
 ## Kinetic / editorial
 
@@ -42,4 +42,15 @@ Takeaway: Archivo + Manrope; sticky scroll-driven chapter. Use [../web/reference
 Takeaway: IBM Plex Sans + IBM Plex Mono; receding chrome; 100-160ms transitions; subgrid rows; no entrance animation on working data. Use [../web/references/precision.md](../web/references/precision.md).
 
 **Emil Kowalski** — https://emilkowal.ski/ui/great-animations and https://rauno.me/craft  
-Takeaway: Onest + IBM Plex Mono; 60-65ch prose with wider interactive demos; purpose-first motion. Use [../motion/SKILL.md](../motion/SKILL.md) and [../web/references/precision.md](../web/references/precision.md).
+Takeaway: Onest + IBM Plex Mono; 60-65ch prose with wider interactive demos; purpose-first motion. Use [../motion/guide.md](../motion/guide.md) and [../web/references/precision.md](../web/references/precision.md).
+
+## 3D / spatial web
+
+**Lusion** — https://lusion.co/  
+Takeaway: Author assets and motion offline, then deliver a controlled real-time scene. 3D, type, and camera belong to one world. Use [../3d/guide.md](../3d/guide.md).
+
+**Bruno Simon** — https://bruno-simon.com/ and https://github.com/brunosimon/folio-2025  
+Takeaway: Interaction is the content. Separate quality levels, instancing, and compressed GLB delivery. HTML options stay outside the canvas. Use [../3d/references/web-3d.md](../3d/references/web-3d.md).
+
+**Codrops: cinematic 3D scroll** — https://tympanus.net/codrops/2025/11/19/how-to-build-cinematic-3d-scroll-experiences-with-gsap/  
+Takeaway: Scroll acts as a director for camera paths and lighting, with HTML layered over one canvas. Use [../3d/references/animation.md](../3d/references/animation.md).

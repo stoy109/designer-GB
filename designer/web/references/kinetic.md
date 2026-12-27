@@ -1,6 +1,6 @@
 # Kinetic / editorial
 
-Load from `../SKILL.md` when the direction is kinetic or editorial. Copy these recipes; adapt tokens to the locked spec.
+Load from `../guide.md` when the direction is kinetic or editorial. Copy these recipes; adapt tokens to the locked spec.
 
 ## 1. Asymmetric 12-col story grid
 

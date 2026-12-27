@@ -1,12 +1,6 @@
----
-name: designer-slides
-description: >-
-  Use when designing slide decks for Google Slides, PowerPoint/.pptx, or HTML
-  pitch decks. Builds on a real master/theme first, one idea per slide.
----
 # Slides
 
-Load this file for decks. Read `../style-profile.md` if needed. Default for the user: Google Slides on a proper theme/master. Explain master setup before building. Do not load web recipes unless the deck is an HTML site. When slide transitions or Morph/Magic Move matter, also load [../motion/SKILL.md](../motion/SKILL.md).
+Load this file for decks. Read `../style-profile.md` if needed. Default for the user: Google Slides on a proper theme/master. Explain master setup before building. Do not load web recipes unless the deck is an HTML site. When slide transitions or Morph/Magic Move matter, also load [../motion/guide.md](../motion/guide.md). If a slide uses a Blender render or 3D asset, also load [../3d/guide.md](../3d/guide.md).
 
 ## Shared deck rules
 - One idea per slide. If a slide needs two headlines, split it.

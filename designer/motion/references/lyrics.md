@@ -1,10 +1,10 @@
 # Synced lyrics
 
-Load from `../SKILL.md`. Run `../scripts/align_lyrics.py`. Verify title, artist, duration, and recording version before accepting a match. Prefer word/syllable sync over line sync.
+Load from `../guide.md`. Run `../scripts/align_lyrics.py`. Verify title, artist, duration, and recording version before accepting a match. Prefer word/syllable sync over line sync.
 
 ```bash
-python3 designer/motion/scripts/align_lyrics.py --file lyrics.ttml --out lyrics.json
-python3 designer/motion/scripts/align_lyrics.py --title "Song" --artist "Artist" --duration 214 --merge-into audio-map.json
+python3 "<skill-root>/motion/scripts/align_lyrics.py" --file lyrics.ttml --out lyrics.json
+python3 "<skill-root>/motion/scripts/align_lyrics.py" --title "Song" --artist "Artist" --duration 214 --merge-into audio-map.json
 ```
 
 ## Lookup cascade (priority order)
