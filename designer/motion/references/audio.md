@@ -5,6 +5,7 @@ Load from `../guide.md`. Run `../scripts/analyze_audio.py`. Do not paste the ful
 ```bash
 python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --out audio-map.json --plots ./audio-plots
 python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --tier 2 --click click.wav --overrides overrides.json
+python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --stems --stems-dir ./stems --out audio-map.json --plots ./audio-plots
 ```
 
 ## Two-tier architecture (Linux / CPU)
@@ -21,7 +22,7 @@ python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --tier 2 --clic
 
 - `beat-this` (`pip install beat-this`): `File2Beats(checkpoint_path="final0", device="cpu", dbn=False)`. Use `small0` for quick previews. MIT.
 - Optional `all-in-one-infer` (`github.com/openmirlab/all-in-one-infer`, `harmonix-fold0`) in a **separate env** for semantic labels (`intro`, `verse`, `chorus`, `bridge`, `outro`). Derive `buildup` / `drop` from the energy curve. Import with `--sections`.
-- Optional `demucs` (`adefossez/demucs`) or `audio-separator` for vocal/drum stems.
+- Optional `--stems` for `drums` / `bass` / `vocals` / `other`. Off by default. See **Stem separation** below.
 
 ### Avoid
 
@@ -29,15 +30,80 @@ python3 "<skill-root>/motion/scripts/analyze_audio.py" track.wav --tier 2 --clic
 - `aubio`: old PyPI source build issues.
 - Original `allin1`: stops at Python 3.11 + NATTEN/madmom.
 
+## Stem separation
+
+`--stems` is optional. Existing runs without it stay unchanged and add no extra Python packages. `--stems-backend` is `auto` (default), `modal`, `mvsep`, `hf`, `onnx`, or `demucs`. `--stems-dir` saves or reuses `drums.wav`, `bass.wav`, `vocals.wav`, and `other.wav`. Valid cached WAVs in that directory are reused and skip separation.
+
+In `auto` mode the script tries backends in this order and stops at the first success:
+
+1. **`modal`** — POST the audio file to the user's serverless GPU endpoint when `MODAL_STEMS_URL` is set. Optional `MODAL_STEMS_TOKEN` is sent as `Authorization: Bearer …`.
+2. **`mvsep`** — MVSEP REST API when `MVSEP_API_TOKEN` is set. Creates a Demucs4 HT job (`sep_type=20`, fast `htdemucs`), polls until `done`, downloads the four stems.
+3. **`hf`** — Hugging Face Space through `gradio_client` when that package is installed and `HF_STEMS_SPACE` is set. Optional `HF_TOKEN`. Default timeout 90s (`HF_STEMS_TIMEOUT`) so a sleeping or queued Space fails fast.
+4. **`onnx`** — local HTDemucs ONNX on CPU when `demucs-onnx` (CLI or `demucs_onnx` module) is installed. No PyTorch required.
+5. **`demucs`** — local `demucs` CLI, or `uvx demucs` when `demucs` is not on `PATH` and `uvx` is available. Guarded by an availability check and a timeout.
+
+If every backend is unset, missing, or errors, analysis continues, exit code stays 0, and the map records `stems_meta: {"backend": "none", "skipped_reasons": {…}}`. Stdout prints one stems line naming the backend or the skip summary.
+
+A specific `--stems-backend` tries only that backend. Failure still falls back to normal analysis.
+
+### Modal HTTP contract
+
+`POST $MODAL_STEMS_URL` with multipart field `audio` (the input file). Return HTTP 200 as one of:
+
+- `application/zip` containing `drums.wav`, `bass.wav`, `vocals.wav`, `other.wav`
+- JSON `{"stems": {"drums": "<base64 wav>", "bass": "…", "vocals": "…", "other": "…"}}`
+- JSON `{"stems_urls": {"drums": "https://…", "bass": "…", "vocals": "…", "other": "…"}}`
+
+Minimal deploy sketch (the user owns the Modal account and URL):
+
+```python
+import io, os, subprocess, tempfile, zipfile
+import modal
+from fastapi import File, UploadFile
+from fastapi.responses import Response
+
+app = modal.App("designer-stems")
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg")
+    .pip_install("demucs", "torch", "torchaudio", "fastapi", "python-multipart")
+)
+
+@app.function(image=image, gpu="T4", timeout=600)
+@modal.fastapi_endpoint(method="POST")
+def separate(audio: UploadFile = File(...)):
+    work = tempfile.mkdtemp()
+    src = os.path.join(work, audio.filename or "input.wav")
+    with open(src, "wb") as f:
+        f.write(audio.file.read())
+    subprocess.check_call(["demucs", "-n", "htdemucs", "-o", work, src])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for root, _, files in os.walk(work):
+            for name in files:
+                if name in {"drums.wav", "bass.wav", "vocals.wav", "other.wav"}:
+                    zf.write(os.path.join(root, name), name)
+    return Response(buf.getvalue(), media_type="application/zip")
+```
+
+```bash
+pip install modal
+modal token new
+modal deploy modal_stems.py
+export MODAL_STEMS_URL="https://<workspace>--designer-stems-separate.modal.run"
+```
+
 ## `audio-map.json` schema
 
 `schema_version` (currently `1`), `source` (`path`, `duration_s`, `sample_rate`, `channels`), `analysis` (`tier`, `engine`, `created_utc`, `drop_time`), `bpm` (nullable), `time_signature`, `beats`, `downbeats`, `onsets`, `energy_curve` (`hz`, `t0`, `rms` at 10 Hz; RMS is raw), `sections` (`start`, `end`, `label`, `energy`), `cue_points` (`t`, `kind`, `label`), `lyrics_meta`, `lyrics`.
+
+When `--stems` succeeds, also: `stems_meta` (`backend`, `stems_dir`, `stems` map of absolute WAV paths), `stems_energy` (`hz`, `t0`, plus a 10 Hz RMS list per available stem on the same grid as `energy_curve`), `drum_onsets` (seconds, from the drums stem). When `--stems` is set but no backend succeeds, `stems_meta.backend` is `none` and the stem curves are omitted.
 
 Write compact JSON. Print a concise summary only.
 
 ## Verification (mandatory)
 
-Open the Matplotlib Agg PNGs: overview, plus 8s detail windows at start / mid / end / drop. Optional click-track WAV.
+Open the Matplotlib Agg PNGs: overview, plus 8s detail windows at start / mid / end / drop. Optional click-track WAV. When `stems_energy` is present, overview adds a readable multi-stem RMS subplot under the waveform, beats, downbeats, and sections.
 
 Human or agent check:
 
@@ -45,5 +111,6 @@ Human or agent check:
 - Downbeat phase.
 - Drift across the track.
 - Section boundaries.
+- When stems ran: drum onsets vs the drums curve, and whether vocal / bass energy matches the sections.
 
 Fix with `--overrides` (JSON: `bpm`, `beats`, `downbeats`, `sections`, `time_signature`, `drop_time`). Re-run plots after overrides.

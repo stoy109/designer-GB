@@ -33,6 +33,7 @@ Top-level keys written by the merged motion scripts:
 - `schema_version`, `source`, `analysis`, `bpm` (nullable), `time_signature`
 - `beats`, `downbeats`, `onsets`: arrays of times in seconds
 - `energy_curve`: `{ "hz": 10, "t0": 0.0, "rms": [ ... ] }` — RMS values are raw; normalize before driving visual parameters
+- Optional `--stems` keys: `stems_meta`, `stems_energy` (10 Hz RMS per `drums` / `bass` / `vocals` / `other`), `drum_onsets`
 - `sections`: `{ start, end, label, energy }`
 - `cue_points`: `{ t, kind, label }` — analysis writes section and downbeat cues
 - `lyrics_meta`, `lyrics`: filled by `align_lyrics.py`. Each lyric line has `start`, `end`, `text`, `agent`, `bg`, `translation`, `roman`, `words`. Each word has `start`, `end`, `text`, `bg`, `agent`.

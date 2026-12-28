@@ -15,6 +15,11 @@ import wave
 from datetime import datetime, timezone
 from typing import Any
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import stems as stems_mod  # noqa: E402
+
 SCHEMA_VERSION = 1
 ENERGY_HZ = 10
 HOP = 512
@@ -51,6 +56,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--sections", default="", help="optional JSON list of labeled sections to import")
     p.add_argument("--time-signature", default="4/4", help="meter used for downbeat heuristic")
     p.add_argument("--sr", type=int, default=ANALYSIS_SR, help="analysis sample rate")
+    p.add_argument("--stems", action="store_true", help="optional 4-stem separation (drums/bass/vocals/other)")
+    p.add_argument(
+        "--stems-backend",
+        default="auto",
+        choices=("auto", "modal", "mvsep", "hf", "onnx", "demucs"),
+        help="stem backend; auto tries modal, mvsep, hf, onnx, demucs",
+    )
+    p.add_argument("--stems-dir", default="", help="directory to save or reuse stem WAVs")
     return p.parse_args()
 
 
@@ -311,8 +324,29 @@ def plot_maps(
         ax.set_title(title, fontsize=9)
         ax.set_xlabel("s")
 
-    fig, ax = plt.subplots(figsize=(12, 3.2), dpi=110)
-    draw(ax, 0, duration, "overview")
+    stems_energy = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None
+    if stems_energy:
+        fig, (ax, ax_stems) = plt.subplots(
+            2, 1, figsize=(12, 5.4), dpi=110, sharex=True, gridspec_kw={"height_ratios": [2.0, 1.15]}
+        )
+        draw(ax, 0, duration, "overview")
+        hz = float(stems_energy.get("hz") or ENERGY_HZ)
+        t0 = float(stems_energy.get("t0") or 0.0)
+        colors = {"drums": "#b45309", "bass": "#1d4ed8", "vocals": "#be185d", "other": "#0f766e"}
+        for name in stems_mod.STEM_NAMES:
+            curve = stems_energy.get(name) or []
+            if not curve:
+                continue
+            ts = [t0 + i / hz for i in range(len(curve))]
+            ax_stems.plot(ts, curve, color=colors.get(name, "#334155"), linewidth=0.9, label=name)
+        ax_stems.set_xlim(0, duration)
+        ax_stems.set_ylabel("rms")
+        ax_stems.set_xlabel("s")
+        ax_stems.legend(loc="upper right", fontsize=7, ncol=4, frameon=False)
+        ax_stems.set_title("stems", fontsize=9)
+    else:
+        fig, ax = plt.subplots(figsize=(12, 3.2), dpi=110)
+        draw(ax, 0, duration, "overview")
     overview = os.path.join(plots_dir, "overview.png")
     fig.tight_layout()
     fig.savefig(overview)
@@ -455,6 +489,54 @@ def analyze_tier2(audio_path: str, checkpoint: str) -> tuple[list[float], list[f
     return [float(x) for x in beats], [float(x) for x in downbeats]
 
 
+def rms_curve_for_file(path: str, sr: int, target_len: int) -> list[float]:
+    librosa = need("librosa")
+    with tempfile.TemporaryDirectory(prefix="motion-stem-") as tmp:
+        wav_path = os.path.join(tmp, "stem.wav")
+        ffmpeg_decode(path, wav_path, sr)
+        y, file_sr = load_wav_mono(wav_path)
+    hop_e = max(1, int(round(file_sr / ENERGY_HZ)))
+    rms_e = librosa.feature.rms(y=y, hop_length=hop_e, frame_length=hop_e * 2)[0]
+    vals = [round(float(x), 4) for x in rms_e.tolist()]
+    if len(vals) < target_len:
+        vals.extend([0.0] * (target_len - len(vals)))
+    return vals[:target_len]
+
+
+def drum_onsets_for_file(path: str, sr: int) -> list[float]:
+    librosa = need("librosa")
+    with tempfile.TemporaryDirectory(prefix="motion-drums-") as tmp:
+        wav_path = os.path.join(tmp, "drums.wav")
+        ffmpeg_decode(path, wav_path, sr)
+        y, file_sr = load_wav_mono(wav_path)
+    onset_env = librosa.onset.onset_strength(y=y, sr=file_sr, hop_length=HOP)
+    frames = librosa.onset.onset_detect(
+        onset_envelope=onset_env, sr=file_sr, hop_length=HOP, units="frames"
+    )
+    times = librosa.frames_to_time(frames, sr=file_sr, hop_length=HOP).tolist()
+    return round_list(times)
+
+
+def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str:
+    out_dir = os.path.dirname(os.path.abspath(args.out)) or "."
+    stems_dir = args.stems_dir or os.path.join(out_dir, "stems")
+    paths, meta = stems_mod.separate_stems(args.audio, args.stems_backend, stems_dir)
+    amap["stems_meta"] = meta
+    if not paths:
+        line = stems_mod.summarize_skip(meta)
+        print(line)
+        return line
+    target_len = len((amap.get("energy_curve") or {}).get("rms") or [])
+    energy: dict[str, Any] = {"hz": ENERGY_HZ, "t0": 0.0}
+    for name in stems_mod.STEM_NAMES:
+        energy[name] = rms_curve_for_file(paths[name], sr, target_len)
+    amap["stems_energy"] = energy
+    amap["drum_onsets"] = drum_onsets_for_file(paths["drums"], sr)
+    line = f"stems: backend={meta.get('backend')} dir={meta.get('stems_dir')}"
+    print(line)
+    return line
+
+
 def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     src = amap.get("source") or {}
     print(
@@ -530,6 +612,14 @@ def main() -> None:
                 pass
             if amap.get("bpm") is None:
                 amap["bpm"] = bpm_from_beats(amap.get("beats") or [])
+        if args.stems:
+            try:
+                attach_stems(amap, args, sr)
+            except Exception as e:  # noqa: BLE001 — stems must never fail the analysis
+                amap["stems_meta"] = {"backend": "none", "skipped_reasons": {"analysis": str(e)}}
+                amap.pop("stems_energy", None)
+                amap.pop("drum_onsets", None)
+                print(f"stems: backend=none skipped=analysis:{e}")
         rebuild_cues(amap)
 
         out_dir = os.path.dirname(os.path.abspath(args.out))

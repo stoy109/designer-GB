@@ -30,7 +30,7 @@ Scripts live in `scripts/`. Run them via CLI. Do not read script bodies into con
 | Web UI / scroll narrative / View Transitions | [references/web.md](references/web.md) |
 | Slides / PPT / Keynote / Google Slides / HTML decks | [references/slides.md](references/slides.md) |
 | Video / kinetic typography / HyperFrames / Jitter / Lottie / Kdenlive / Remotion | [references/video.md](references/video.md) |
-| Audio beat / downbeat / section flow analysis | [references/audio.md](references/audio.md) + run `scripts/analyze_audio.py` |
+| Audio beat / downbeat / section flow analysis | [references/audio.md](references/audio.md) + run `scripts/analyze_audio.py` (`--stems` optional) |
 | Per-line and per-word synced lyrics | [references/lyrics.md](references/lyrics.md) + run `scripts/align_lyrics.py` |
 | Mobile (Android Compose / native) | [../android-compose/guide.md](../android-compose/guide.md) |
 | 3D scene, Blender animation, or interactive 3D | [../3d/guide.md](../3d/guide.md) |
