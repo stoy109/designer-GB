@@ -139,9 +139,12 @@ def normalize_stems(raw: dict[str, str] | str, dest_dir: str) -> dict[str, str] 
     for name in STEM_NAMES:
         src = found[name]
         dst = os.path.join(dest_dir, f"{name}.wav")
-        if os.path.abspath(src) != os.path.abspath(dst) or not src.lower().endswith(".wav"):
+        same = os.path.abspath(src) == os.path.abspath(dst)
+        if not same and src.lower().endswith(".wav"):
+            shutil.copy2(src, dst)
+        elif not same or not src.lower().endswith(".wav"):
             _ffmpeg_wav(src, dst)
-        elif os.path.getsize(dst) < 44:
+        if not os.path.isfile(dst) or os.path.getsize(dst) < 44:
             return None
         out[name] = os.path.abspath(dst)
     return out
