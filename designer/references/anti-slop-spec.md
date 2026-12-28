@@ -41,6 +41,7 @@ Elevation: one system, border or shadow, not both on the same card
 Motion thesis: the one authored moment, plus what stays still
 Background / texture plan: flat field, photo, pattern, or per-section system; how text stays readable
 3D (only if the job uses a scene or rendered asset): story, hero shot, asset sources, camera, lighting
+Music video (only if lyric or beat-synced): recurring subject; beat sheet (line or couplet → concrete nouns/verbs/emotions → visual beat); camera per beat; chorus restage plan. Chapter mood is backdrop only.
 States planned: default, hover, focus, active, disabled, loading, empty, error
 Copy register: the product's language, not a house voice
 Open facts / stand-ins still needed:
