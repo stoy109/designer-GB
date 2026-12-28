@@ -57,6 +57,68 @@ def write_click_wav(path: Path, seconds: float = 2.0, sr: int = 22050, clicks: t
         wf.writeframes(struct.pack("<" + "h" * n, *samples))
 
 
+def write_gated_tone_wav(
+    path: Path,
+    seconds: float,
+    freq: float,
+    amp: float = 0.35,
+    sr: int = 22050,
+    silent_ranges: tuple[tuple[float, float], ...] = (),
+) -> None:
+    n = int(seconds * sr)
+    frames = bytearray()
+    for i in range(n):
+        t = i / sr
+        silent = any(start <= t < end for start, end in silent_ranges)
+        sample = 0.0 if silent else amp * math.sin(2 * math.pi * freq * i / sr)
+        frames += struct.pack("<h", int(max(-1.0, min(1.0, sample)) * 32767))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames))
+
+
+def write_step_tone_wav(
+    path: Path,
+    seconds: float,
+    split_s: float,
+    freq_a: float,
+    freq_b: float,
+    amp: float = 0.35,
+    sr: int = 22050,
+) -> None:
+    n = int(seconds * sr)
+    frames = bytearray()
+    for i in range(n):
+        freq = freq_a if (i / sr) < split_s else freq_b
+        sample = amp * math.sin(2 * math.pi * freq * i / sr)
+        frames += struct.pack("<h", int(max(-1.0, min(1.0, sample)) * 32767))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames))
+
+
+def assert_pitch_contour(test: unittest.TestCase, contour: Any, target_len: int) -> None:
+    test.assertIsInstance(contour, dict)
+    test.assertEqual(contour.get("hz"), 10)
+    midi = contour.get("midi")
+    norm = contour.get("norm")
+    test.assertIsInstance(midi, list)
+    test.assertIsInstance(norm, list)
+    test.assertEqual(len(midi), target_len)
+    test.assertEqual(len(norm), target_len)
+    for value, unit in zip(midi, norm):
+        test.assertGreaterEqual(float(unit), 0.0)
+        test.assertLessEqual(float(unit), 1.0)
+        if value is None:
+            test.assertEqual(float(unit), 0.0)
+        else:
+            test.assertIsInstance(value, (int, float))
+
+
 def run_analyze(args: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     merged = os.environ.copy()
     for key in ("MODAL_STEMS_URL", "MVSEP_API_TOKEN", "HF_STEMS_SPACE", "HF_TOKEN"):
@@ -94,6 +156,13 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertNotIn("stems_meta", data)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
+            self.assertNotIn("other_onsets", data)
+            self.assertNotIn("other_centroid", data)
+            self.assertNotIn("other_pitch", data)
+            self.assertNotIn("vocal_pitch", data)
+            self.assertNotIn("bass_pitch", data)
+            self.assertNotIn("micro_dropouts", data)
+            self.assertNotIn("register_shifts", data)
             self.assertTrue((plots / "overview.png").is_file())
             self.assertNotIn("stems:", proc.stdout)
 
@@ -116,6 +185,13 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertIsInstance(meta.get("skipped_reasons"), dict)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
+            self.assertNotIn("other_onsets", data)
+            self.assertNotIn("other_centroid", data)
+            self.assertNotIn("other_pitch", data)
+            self.assertNotIn("vocal_pitch", data)
+            self.assertNotIn("bass_pitch", data)
+            self.assertNotIn("micro_dropouts", data)
+            self.assertNotIn("register_shifts", data)
             self.assertTrue((plots / "overview.png").is_file())
             combined = (proc.stdout + proc.stderr).lower()
             self.assertIn("stems", combined)
@@ -165,6 +241,19 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             onsets = data.get("drum_onsets")
             self.assertIsInstance(onsets, list)
             self.assertGreaterEqual(len(onsets), 2)
+            other_onsets = data.get("other_onsets")
+            self.assertIsInstance(other_onsets, list)
+            centroid = data.get("other_centroid")
+            self.assertIsInstance(centroid, list)
+            self.assertEqual(len(centroid), len(main))
+            for value in centroid:
+                self.assertIsInstance(value, (int, float))
+                self.assertGreaterEqual(float(value), 0.0)
+                self.assertLessEqual(float(value), 1.0)
+            for key in ("other_pitch", "vocal_pitch", "bass_pitch"):
+                assert_pitch_contour(self, data.get(key), len(main))
+            self.assertIsInstance(data.get("micro_dropouts"), list)
+            self.assertIsInstance(data.get("register_shifts"), list)
             overview = plots / "overview.png"
             self.assertTrue(overview.is_file())
             self.assertGreater(overview.stat().st_size, 1000)
@@ -273,6 +362,204 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
                 paths, meta = stems_mod.separate_stems(str(audio), "auto", str(dest))
             self.assertEqual(meta["backend"], "cache")
             self.assertEqual(set(paths), set(STEM_NAMES))
+
+    def _run_cached_stems(self, tmp_path: Path, other_writer) -> dict[str, Any]:
+        wav = tmp_path / "tone.wav"
+        out = tmp_path / "audio-map.json"
+        plots = tmp_path / "plots"
+        stems_dir = tmp_path / "stems"
+        stems_dir.mkdir()
+        write_tone_wav(wav, seconds=2.0, freq=196.0)
+        write_click_wav(stems_dir / "drums.wav", seconds=2.0)
+        write_tone_wav(stems_dir / "bass.wav", seconds=2.0, freq=80.0, amp=0.4)
+        write_tone_wav(stems_dir / "vocals.wav", seconds=2.0, freq=440.0, amp=0.25)
+        other_writer(stems_dir / "other.wav")
+        proc = run_analyze(
+            [
+                str(wav),
+                "--out",
+                str(out),
+                "--plots",
+                str(plots),
+                "--stems",
+                "--stems-dir",
+                str(stems_dir),
+            ]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_other_stem_exports_onsets_from_clicks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_cached_stems(
+                Path(tmp),
+                lambda path: write_click_wav(path, seconds=2.0),
+            )
+            onsets = data.get("other_onsets")
+            self.assertIsInstance(onsets, list)
+            self.assertGreaterEqual(len(onsets), 2)
+            for t in onsets:
+                self.assertIsInstance(t, (int, float))
+                self.assertGreaterEqual(float(t), 0.0)
+                self.assertLessEqual(float(t), 2.05)
+
+    def test_other_centroid_tracks_brightness_on_10hz_grid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_low, tempfile.TemporaryDirectory() as tmp_high:
+            low = self._run_cached_stems(
+                Path(tmp_low),
+                lambda path: write_tone_wav(path, seconds=2.0, freq=180.0, amp=0.35),
+            )
+            high = self._run_cached_stems(
+                Path(tmp_high),
+                lambda path: write_tone_wav(path, seconds=2.0, freq=2400.0, amp=0.35),
+            )
+            low_curve = low.get("other_centroid")
+            high_curve = high.get("other_centroid")
+            self.assertIsInstance(low_curve, list)
+            self.assertIsInstance(high_curve, list)
+            self.assertEqual(len(low_curve), len(low["energy_curve"]["rms"]))
+            self.assertEqual(len(high_curve), len(high["energy_curve"]["rms"]))
+            self.assertGreater(len(low_curve), 10)
+            for curve in (low_curve, high_curve):
+                for value in curve:
+                    self.assertGreaterEqual(float(value), 0.0)
+                    self.assertLessEqual(float(value), 1.0)
+            low_mean = sum(float(x) for x in low_curve) / len(low_curve)
+            high_mean = sum(float(x) for x in high_curve) / len(high_curve)
+            self.assertGreater(high_mean, low_mean)
+
+    def _run_custom_stems(
+        self,
+        tmp_path: Path,
+        seconds: float,
+        drums_writer,
+        other_writer,
+        bass_writer=None,
+        vocals_writer=None,
+    ) -> dict[str, Any]:
+        wav = tmp_path / "tone.wav"
+        out = tmp_path / "audio-map.json"
+        plots = tmp_path / "plots"
+        stems_dir = tmp_path / "stems"
+        stems_dir.mkdir()
+        write_tone_wav(wav, seconds=seconds, freq=196.0)
+        drums_writer(stems_dir / "drums.wav")
+        (bass_writer or (lambda path: write_tone_wav(path, seconds=seconds, freq=80.0, amp=0.4)))(
+            stems_dir / "bass.wav"
+        )
+        (vocals_writer or (lambda path: write_tone_wav(path, seconds=seconds, freq=440.0, amp=0.25)))(
+            stems_dir / "vocals.wav"
+        )
+        other_writer(stems_dir / "other.wav")
+        proc = run_analyze(
+            [
+                str(wav),
+                "--out",
+                str(out),
+                "--plots",
+                str(plots),
+                "--stems",
+                "--stems-dir",
+                str(stems_dir),
+            ]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_pitch_contours_track_stem_frequency_and_gate_silence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_custom_stems(
+                Path(tmp),
+                seconds=3.0,
+                drums_writer=lambda path: write_click_wav(path, seconds=3.0, clicks=(0.4, 1.2, 2.0, 2.6)),
+                other_writer=lambda path: write_gated_tone_wav(
+                    path, seconds=3.0, freq=660.0, amp=0.4, silent_ranges=((2.2, 3.0),)
+                ),
+                bass_writer=lambda path: write_tone_wav(path, seconds=3.0, freq=82.0, amp=0.45),
+                vocals_writer=lambda path: write_tone_wav(path, seconds=3.0, freq=330.0, amp=0.35),
+            )
+            target_len = len(data["energy_curve"]["rms"])
+            other = data.get("other_pitch") or {}
+            vocals = data.get("vocal_pitch") or {}
+            bass = data.get("bass_pitch") or {}
+            assert_pitch_contour(self, other, target_len)
+            assert_pitch_contour(self, vocals, target_len)
+            assert_pitch_contour(self, bass, target_len)
+            voiced_other = [float(v) for v in other["midi"][:20] if v is not None]
+            voiced_bass = [float(v) for v in bass["midi"] if v is not None]
+            self.assertGreaterEqual(len(voiced_other), 8)
+            self.assertGreaterEqual(len(voiced_bass), 8)
+            other_med = sorted(voiced_other)[len(voiced_other) // 2]
+            bass_med = sorted(voiced_bass)[len(voiced_bass) // 2]
+            self.assertGreater(other_med, bass_med + 12.0)
+            silent_tail = other["midi"][-5:]
+            self.assertTrue(all(v is None for v in silent_tail))
+            self.assertTrue(all(float(v) == 0.0 for v in other["norm"][-5:]))
+
+    def test_micro_dropouts_detect_mid_drop_drum_pocket(self) -> None:
+        seconds = 6.5
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_custom_stems(
+                Path(tmp),
+                seconds=seconds,
+                drums_writer=lambda path: write_gated_tone_wav(
+                    path,
+                    seconds=seconds,
+                    freq=120.0,
+                    amp=0.55,
+                    silent_ranges=((2.4, 3.9),),
+                ),
+                other_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=520.0, amp=0.4),
+                bass_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=70.0, amp=0.2),
+                vocals_writer=lambda path: write_gated_tone_wav(
+                    path, seconds=seconds, freq=300.0, amp=0.05, silent_ranges=((0.0, seconds),)
+                ),
+            )
+            pockets = data.get("micro_dropouts")
+            self.assertIsInstance(pockets, list)
+            self.assertGreaterEqual(len(pockets), 1)
+            match = None
+            for item in pockets:
+                self.assertIn("start_s", item)
+                self.assertIn("end_s", item)
+                self.assertIn("duration_s", item)
+                self.assertIn("lead_stem", item)
+                self.assertIn("drums_drop_ratio", item)
+                if float(item["start_s"]) <= 2.7 and float(item["end_s"]) >= 3.5:
+                    match = item
+            self.assertIsNotNone(match)
+            self.assertGreaterEqual(float(match["duration_s"]), 0.4)
+            self.assertLessEqual(float(match["duration_s"]), 4.0)
+            self.assertEqual(match["lead_stem"], "other")
+            self.assertLess(float(match["drums_drop_ratio"]), 0.2)
+
+    def test_register_shifts_detect_high_to_low_plunge(self) -> None:
+        seconds = 6.0
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_custom_stems(
+                Path(tmp),
+                seconds=seconds,
+                drums_writer=lambda path: write_gated_tone_wav(path, seconds=seconds, freq=110.0, amp=0.35),
+                other_writer=lambda path: write_step_tone_wav(
+                    path, seconds=seconds, split_s=3.0, freq_a=880.0, freq_b=110.0, amp=0.4
+                ),
+                bass_writer=lambda path: write_step_tone_wav(
+                    path, seconds=seconds, split_s=3.0, freq_a=55.0, freq_b=41.0, amp=0.45
+                ),
+                vocals_writer=lambda path: write_gated_tone_wav(
+                    path, seconds=seconds, freq=300.0, amp=0.04, silent_ranges=((0.0, seconds),)
+                ),
+            )
+            shifts = data.get("register_shifts")
+            self.assertIsInstance(shifts, list)
+            self.assertGreaterEqual(len(shifts), 1)
+            downs = [item for item in shifts if item.get("direction") == "down"]
+            self.assertGreaterEqual(len(downs), 1)
+            plunge = min(downs, key=lambda item: abs(float(item["t"]) - 3.0))
+            self.assertLess(abs(float(plunge["t"]) - 3.0), 0.8)
+            self.assertGreaterEqual(float(plunge["delta_semitones"]), 8.0)
+            self.assertIn("centroid_delta", plunge)
+            self.assertIn("bass_ratio", plunge)
 
 
 def parse_args() -> argparse.Namespace:

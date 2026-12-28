@@ -42,7 +42,7 @@ Walk the built work, not the intention. A clean linter is a floor, not a pass.
 
 ## 5. Render and verify
 
-Look at the rendered result at the sizes it ships. Batch what one look shows, then look again. Do not screenshot after every tweak. A single still is not a motion review.
+Look at the rendered result at the sizes it ships. Batch what one look shows, then look again. Do not screenshot after every tweak. A single still is not a motion review. For a music video or beat-synced encode, inspect chapter preview stills and adjacent motion-pair frames before the full render, then verify extracted frames and `ffprobe` on the finished MP4. Confirm zero right-edge text clipping, zero awkward single-word orphan wraps, no underline on floating lyrics (paper underlines clear descenders), readable opening titles, clean mirrored text if the frame uses water or floor reflections, no flat 2D chapter wipes, and no periodic jump in repeating corridors or scrolling layers.
 
 - Desktop and a phone width at minimum (1440 and 390 are a good pair). Also an intermediate width if the layout changes there. Check 320 for overflow, and at 320 again with a larger browser font size (text zoom) for broken numbers, clipped labels, and a page that grows wider.
 - For web, run `bash "<skill-root>/scripts/render_check.sh" <file.html|url> <project>/shots`. Add `--cards` for story or swipe pages, `--click SEL` or `--next KEY` to step. Open the PNGs. Playwright captures 1440x900, 390x844, 320x640, and 390 reduced-motion, and prints overflow plus page/console errors. Chrome/Chromium fallbacks capture first viewports only, with no card stepping, overflow probe, or reduced-motion; report those missing checks.

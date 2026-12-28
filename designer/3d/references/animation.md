@@ -33,7 +33,7 @@ Top-level keys written by the merged motion scripts:
 - `schema_version`, `source`, `analysis`, `bpm` (nullable), `time_signature`
 - `beats`, `downbeats`, `onsets`: arrays of times in seconds
 - `energy_curve`: `{ "hz": 10, "t0": 0.0, "rms": [ ... ] }` — RMS values are raw; normalize before driving visual parameters
-- Optional `--stems` keys: `stems_meta`, `stems_energy` (10 Hz RMS per `drums` / `bass` / `vocals` / `other`), `drum_onsets`
+- Optional `--stems` keys: `stems_meta`, `stems_energy` (10 Hz RMS per `drums` / `bass` / `vocals` / `other`), `drum_onsets`, and when `other.wav` exists `other_onsets` plus `other_centroid` (10 Hz, 0..1). Also `other_pitch` / `vocal_pitch` / `bass_pitch` (`hz`, `midi`, `norm`), `micro_dropouts`, and `register_shifts`
 - `sections`: `{ start, end, label, energy }`
 - `cue_points`: `{ t, kind, label }` — analysis writes section and downbeat cues
 - `lyrics_meta`, `lyrics`: filled by `align_lyrics.py`. Each lyric line has `start`, `end`, `text`, `agent`, `bg`, `translation`, `roman`, `words`. Each word has `start`, `end`, `text`, `bg`, `agent`.
@@ -47,7 +47,7 @@ rms = energy_curve.rms[i]
 
 In Blender, convert cue times to frames with the scene frame rate and frame start, and store cues as timeline markers. In Three.js, sample the same data from the media element's `currentTime` for live playback, and from the exact frame time for rendered video. In Remotion, drive from `useCurrentFrame()`.
 
-Map sections to scene states, downbeats or section changes to camera moves, and a few accents to one object's motion. Smooth continuous energy with a fast attack and slower release. Do not move every object on every beat. Do not flash the full screen. Follow the WCAG three-flash threshold.
+Map sections to scene states, downbeats or section changes to camera moves, and a few accents to one object's motion. Smooth continuous energy with a fast attack and slower release for ambience, fog, lighting, and camera breathing. Drive discrete object spawn, impulse motion, and synth streaks from `drum_onsets` / `other_onsets` (`age = t - t_onset`) and `other_centroid`. Drive camera pitch, object altitude, and visual weight from pitch contours and `register_shifts`. Honor `micro_dropouts` as sudden stops. Each chapter keeps its own grounded spatial identity. Repeating corridors and scrolling lattices use the single-pitch wrap in [../../motion/references/video.md](../../motion/references/video.md): one period `P` for camera and geometry, nearest instance clear of the near clip, farthest instance in fog. Do not move every object on every beat. Do not flash the full screen. Follow the WCAG three-flash threshold. Music-video chapter rules live in that same video reference.
 
 Start audio only after a user gesture. Use `AnalyserNode` only for live input such as a microphone, where no precomputed map exists.
 
