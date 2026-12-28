@@ -539,6 +539,192 @@ def centroid_curve_for_file(path: str, sr: int, target_len: int) -> list[float]:
     return vals[:target_len]
 
 
+PITCH_BOUNDS = {
+    "other": (65.0, 2200.0),
+    "vocals": (80.0, 1100.0),
+    "bass": (30.0, 250.0),
+}
+
+
+def hz_to_midi(freq: float) -> float:
+    return 69.0 + 12.0 * math.log2(freq / 440.0)
+
+
+def mean(xs: list[float]) -> float:
+    if not xs:
+        return 0.0
+    return sum(xs) / float(len(xs))
+
+
+def pitch_contour_for_file(
+    path: str,
+    sr: int,
+    target_len: int,
+    fmin: float,
+    fmax: float,
+    rms_vals: list[float],
+) -> dict[str, Any]:
+    librosa = need("librosa")
+    with tempfile.TemporaryDirectory(prefix="motion-stem-pitch-") as tmp:
+        wav_path = os.path.join(tmp, "stem.wav")
+        ffmpeg_decode(path, wav_path, sr)
+        y, file_sr = load_wav_mono(wav_path)
+    hop_e = max(1, int(round(file_sr / ENERGY_HZ)))
+    frame_length = max(2048, int(math.ceil(file_sr / max(fmin, 1.0)) * 4))
+    f0 = librosa.yin(
+        y=y,
+        fmin=fmin,
+        fmax=min(fmax, file_sr / 2.0 - 1.0),
+        sr=file_sr,
+        frame_length=frame_length,
+        hop_length=hop_e,
+    )
+    peak = max((float(x) for x in rms_vals), default=0.0)
+    gate = max(0.006, 0.12 * peak)
+    midi: list[float | None] = []
+    for i in range(target_len):
+        rms = float(rms_vals[i]) if i < len(rms_vals) else 0.0
+        freq = float(f0[i]) if i < len(f0) else 0.0
+        voiced = (
+            rms >= gate
+            and math.isfinite(freq)
+            and (fmin * 0.85) <= freq <= (fmax * 1.08)
+        )
+        midi.append(round(hz_to_midi(freq), 1) if voiced else None)
+    voiced_vals = [m for m in midi if m is not None]
+    norm: list[float] = []
+    if not voiced_vals:
+        norm = [0.0] * target_len
+    else:
+        lo = min(voiced_vals)
+        hi = max(voiced_vals)
+        span = hi - lo
+        for value in midi:
+            if value is None:
+                norm.append(0.0)
+            elif span < 1e-6:
+                norm.append(1.0)
+            else:
+                norm.append(round(min(1.0, max(0.0, (value - lo) / span)), 4))
+    return {"hz": ENERGY_HZ, "midi": midi, "norm": norm}
+
+
+def detect_micro_dropouts(energy: dict[str, Any]) -> list[dict[str, Any]]:
+    hz = float(energy.get("hz") or ENERGY_HZ)
+    drums = [float(x) for x in (energy.get("drums") or [])]
+    other = [float(x) for x in (energy.get("other") or [])]
+    vocals = [float(x) for x in (energy.get("vocals") or [])]
+    n = len(drums)
+    if n < 8 or hz <= 0:
+        return []
+    peak = max(drums) if drums else 0.0
+    if peak <= 0.008:
+        return []
+    ctx = max(4, int(round(1.0 * hz)))
+    min_frames = max(4, int(round(0.4 * hz)))
+    max_frames = max(min_frames, int(round(4.0 * hz)))
+    other_peak = max(other) if other else 0.0
+    vocal_peak = max(vocals) if vocals else 0.0
+    pockets: list[dict[str, Any]] = []
+    i = ctx
+    while i <= n - min_frames:
+        prev = drums[i - ctx : i]
+        prev_med = median(prev) or 0.0
+        if prev_med < max(0.012, 0.22 * peak) or drums[i] >= 0.15 * prev_med:
+            i += 1
+            continue
+        j = i
+        while j < n and drums[j] < 0.15 * prev_med:
+            j += 1
+        frames = j - i
+        if min_frames <= frames <= max_frames:
+            after = drums[j : min(n, j + ctx)]
+            after_med = median(after) if after else prev_med
+            recovered = after_med >= max(0.5 * prev_med, 0.18 * peak)
+            other_mean = mean(other[i:j]) if other else 0.0
+            vocal_mean = mean(vocals[i:j]) if vocals else 0.0
+            other_active = other_mean >= max(0.01, 0.18 * other_peak)
+            vocal_active = vocal_mean >= max(0.01, 0.18 * vocal_peak)
+            if recovered and (other_active or vocal_active):
+                lead = "other" if other_mean >= vocal_mean else "vocals"
+                drop_ratio = (mean(drums[i:j]) / prev_med) if prev_med else 0.0
+                pockets.append(
+                    {
+                        "start_s": round(i / hz, 3),
+                        "end_s": round(j / hz, 3),
+                        "duration_s": round(frames / hz, 3),
+                        "lead_stem": lead,
+                        "drums_drop_ratio": round(drop_ratio, 4),
+                    }
+                )
+        i = max(i + 1, j)
+    return pockets
+
+
+def detect_register_shifts(
+    other_pitch: dict[str, Any] | None,
+    other_centroid: list[float] | None,
+    bass_rms: list[float] | None,
+) -> list[dict[str, Any]]:
+    midi = list((other_pitch or {}).get("midi") or [])
+    centroid = [float(x) for x in (other_centroid or [])]
+    bass = [float(x) for x in (bass_rms or [])]
+    n = max(len(midi), len(centroid), len(bass))
+    hz = float((other_pitch or {}).get("hz") or ENERGY_HZ)
+    win = max(8, int(round(1.5 * hz)))
+    step = max(3, int(round(0.5 * hz)))
+    if n < win * 2:
+        return []
+    raw: list[dict[str, Any]] = []
+    for start in range(0, n - (2 * win) + 1, step):
+        mid = start + win
+        end = mid + win
+        left_m = [float(v) for v in midi[start:mid] if v is not None]
+        right_m = [float(v) for v in midi[mid:end] if v is not None]
+        left_c = centroid[start:mid]
+        right_c = centroid[mid:end]
+        left_b = bass[start:mid]
+        right_b = bass[mid:end]
+        centroid_delta = (median(right_c) or 0.0) - (median(left_c) or 0.0)
+        bass_before = mean(left_b)
+        bass_after = mean(right_b)
+        bass_ratio = bass_after / max(bass_before, 1e-6)
+        t = round(mid / hz, 3)
+        if len(left_m) >= 6 and len(right_m) >= 6:
+            delta = (median(right_m) or 0.0) - (median(left_m) or 0.0)
+            if abs(delta) >= 7.0:
+                raw.append(
+                    {
+                        "t": t,
+                        "direction": "up" if delta > 0 else "down",
+                        "delta_semitones": round(abs(delta), 2),
+                        "centroid_delta": round(centroid_delta, 4),
+                        "bass_ratio": round(bass_ratio, 4),
+                    }
+                )
+                continue
+        if abs(centroid_delta) >= 0.08:
+            raw.append(
+                {
+                    "t": t,
+                    "direction": "up" if centroid_delta > 0 else "down",
+                    "delta_semitones": round(abs(centroid_delta) * 24.0, 2),
+                    "centroid_delta": round(centroid_delta, 4),
+                    "bass_ratio": round(bass_ratio, 4),
+                }
+            )
+    raw.sort(key=lambda item: (-float(item["delta_semitones"]), float(item["t"])))
+    kept: list[dict[str, Any]] = []
+    for item in raw:
+        if any(abs(float(item["t"]) - float(prev["t"])) < 2.0 for prev in kept):
+            continue
+        kept.append(item)
+        if len(kept) >= 12:
+            break
+    kept.sort(key=lambda item: float(item["t"]))
+    return kept
+
+
 def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str:
     out_dir = os.path.dirname(os.path.abspath(args.out)) or "."
     stems_dir = args.stems_dir or os.path.join(out_dir, "stems")
@@ -558,6 +744,28 @@ def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str
     if other_path and os.path.isfile(other_path):
         amap["other_onsets"] = stem_onsets_for_file(other_path, sr)
         amap["other_centroid"] = centroid_curve_for_file(other_path, sr, target_len)
+        fmin, fmax = PITCH_BOUNDS["other"]
+        amap["other_pitch"] = pitch_contour_for_file(
+            other_path, sr, target_len, fmin, fmax, energy.get("other") or []
+        )
+    vocals_path = paths.get("vocals")
+    if vocals_path and os.path.isfile(vocals_path):
+        fmin, fmax = PITCH_BOUNDS["vocals"]
+        amap["vocal_pitch"] = pitch_contour_for_file(
+            vocals_path, sr, target_len, fmin, fmax, energy.get("vocals") or []
+        )
+    bass_path = paths.get("bass")
+    if bass_path and os.path.isfile(bass_path):
+        fmin, fmax = PITCH_BOUNDS["bass"]
+        amap["bass_pitch"] = pitch_contour_for_file(
+            bass_path, sr, target_len, fmin, fmax, energy.get("bass") or []
+        )
+    amap["micro_dropouts"] = detect_micro_dropouts(energy)
+    amap["register_shifts"] = detect_register_shifts(
+        amap.get("other_pitch") if isinstance(amap.get("other_pitch"), dict) else None,
+        amap.get("other_centroid") if isinstance(amap.get("other_centroid"), list) else None,
+        energy.get("bass") if isinstance(energy.get("bass"), list) else None,
+    )
     line = f"stems: backend={meta.get('backend')} dir={meta.get('stems_dir')}"
     print(line)
     return line
@@ -647,6 +855,11 @@ def main() -> None:
                 amap.pop("drum_onsets", None)
                 amap.pop("other_onsets", None)
                 amap.pop("other_centroid", None)
+                amap.pop("other_pitch", None)
+                amap.pop("vocal_pitch", None)
+                amap.pop("bass_pitch", None)
+                amap.pop("micro_dropouts", None)
+                amap.pop("register_shifts", None)
                 print(f"stems: backend=none skipped=analysis:{e}")
         rebuild_cues(amap)
 

@@ -97,7 +97,7 @@ export MODAL_STEMS_URL="https://<workspace>--designer-stems-separate.modal.run"
 
 `schema_version` (currently `1`), `source` (`path`, `duration_s`, `sample_rate`, `channels`), `analysis` (`tier`, `engine`, `created_utc`, `drop_time`), `bpm` (nullable), `time_signature`, `beats`, `downbeats`, `onsets`, `energy_curve` (`hz`, `t0`, `rms` at 10 Hz; RMS is raw), `sections` (`start`, `end`, `label`, `energy`), `cue_points` (`t`, `kind`, `label`), `lyrics_meta`, `lyrics`.
 
-When `--stems` succeeds, also: `stems_meta` (`backend`, `stems_dir`, `stems` map of absolute WAV paths), `stems_energy` (`hz`, `t0`, plus a 10 Hz RMS list per available stem on the same grid as `energy_curve`), `drum_onsets` (seconds, from the drums stem). When `other.wav` exists, also `other_onsets` (seconds, from the other stem: synths, strings, leads, arpeggios) and `other_centroid` (10 Hz normalized spectral centroid, 0..1, same grid as `energy_curve`). When `--stems` is set but no backend succeeds, `stems_meta.backend` is `none` and the stem curves are omitted.
+When `--stems` succeeds, also: `stems_meta` (`backend`, `stems_dir`, `stems` map of absolute WAV paths), `stems_energy` (`hz`, `t0`, plus a 10 Hz RMS list per available stem on the same grid as `energy_curve`), `drum_onsets` (seconds, from the drums stem). When `other.wav` exists, also `other_onsets` (seconds, from the other stem: synths, strings, leads, arpeggios) and `other_centroid` (10 Hz normalized spectral centroid, 0..1, same grid as `energy_curve`). Pitch contours use fast `librosa.yin` on the same 10 Hz grid: `other_pitch`, `vocal_pitch`, and `bass_pitch`, each `{hz, midi, norm}`. `midi` is a float rounded to 1 decimal, or `null` when the frame is unvoiced or below the RMS energy gate. `norm` is `0.0..1.0` across that stem's voiced MIDI range, or `0.0` when unvoiced. Bounds: other `65–2200` Hz, vocals `80–1100` Hz, bass `30–250` Hz. Also `micro_dropouts` (`start_s`, `end_s`, `duration_s`, `lead_stem`, `drums_drop_ratio`) for 0.4–4.0 s drum collapses inside active percussion while `other` or `vocals` stays up, and `register_shifts` (`t`, `direction` `up`|`down`, `delta_semitones`, `centroid_delta`, `bass_ratio`) for sustained register jumps. When `--stems` is omitted or no backend succeeds, `stems_meta.backend` is `none` when `--stems` was set, and the stem curves, pitch contours, `micro_dropouts`, and `register_shifts` are omitted.
 
 Write compact JSON. Print a concise summary only.
 
@@ -111,10 +111,10 @@ Human or agent check:
 - Downbeat phase.
 - Drift across the track.
 - Section boundaries.
-- When stems ran: drum onsets vs the drums curve, other onsets vs the other curve, and whether vocal / bass energy matches the sections.
+- When stems ran: drum onsets vs the drums curve, other onsets vs the other curve, pitch contours vs silence, `micro_dropouts`, `register_shifts`, and whether vocal / bass energy matches the sections.
 
 Fix with `--overrides` (JSON: `bpm`, `beats`, `downbeats`, `sections`, `time_signature`, `drop_time`). Re-run plots after overrides.
 
 ## Musical event map (mandatory before chapters)
 
-Automatic `sections` labels are coarse. They can mark a drum dropout as a drop. After verification, inspect `stems_energy`, `drum_onsets`, and `other_onsets` together with the plots. Write a verified musical event map before designing chapters: real drops, drum dropouts, synth or orchestral entries, quiet buildups, and mood or genre shifts. Chapter design follows that map. Do not storyboard from section labels alone.
+Automatic `sections` labels are coarse. They can mark a drum dropout as a drop. After verification, inspect `stems_energy`, `drum_onsets`, `other_onsets`, pitch contours, `micro_dropouts`, and `register_shifts` together with the plots. Write a verified musical event map before designing chapters: real drops, drum dropouts / solo pockets, register plunges or leaps, synth or orchestral entries, quiet buildups, and mood or genre shifts. Chapter design follows that map. Do not storyboard from section labels alone.
