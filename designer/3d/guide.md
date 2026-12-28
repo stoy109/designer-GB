@@ -17,13 +17,13 @@ The scene needs a reason to be 3D: reveal structure, make a place, show an objec
 
 ## Defaults
 
-- Assets: the user's files, then free low-poly licensed kits, then procedural kitbash. Record licenses. Do not sculpt complex organic characters from scratch.
+- Assets: the user's files, then free low-poly licensed kits, then procedural kitbash. Record licenses. Do not sculpt complex organic characters from scratch. A lyric-video subject may be a simple procedural low-poly or silhouette figure, or a hero object.
 - Execution: headless `bpy` unless the user has an open scene with unsaved work. Then use the connected MCP bridge after saving a checkpoint copy. Never reset that scene. Discover MCP tool names at runtime.
 - Web delivery: Three.js r188 `WebGPURenderer` is still experimental. Default to WebGL (Three.js or R3F) + `gltf-transform` (Meshopt or Draco, WebP or KTX2) + a poster fallback + `prefers-reduced-motion`.
 
 ## Workflow
 
-1. Extend the locked direction spec with: scene story, hero shot, asset sources, camera, lighting, and whether the deliverable is a still, a GLB, or an interactive canvas.
+1. Extend the locked direction spec with: scene story, hero shot, asset sources, camera, lighting, and whether the deliverable is a still, a GLB, or an interactive canvas. A lyric video also names the recurring subject and follows the beat sheet in [../motion/references/video.md](../motion/references/video.md).
 2. Wait for a lock under the root rules.
 3. Block out silhouettes and camera first. Then materials, lighting, and secondary detail.
 4. Render review views. List at most five prioritized gaps. Fix. Stop after three passes.
