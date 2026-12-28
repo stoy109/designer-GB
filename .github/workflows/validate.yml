@@ -13,5 +13,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install audio analysis test deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install 'librosa==1.0.1' matplotlib
       - name: Validate repository
         run: python3 scripts/validate_repo.py

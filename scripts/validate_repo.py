@@ -242,6 +242,13 @@ def check_export_cues() -> None:
             fail("export_cues.py missing outputs: " + ", ".join(missing))
 
 
+def check_analyze_audio_stems() -> None:
+    script = ROOT / "scripts" / "test_analyze_audio_stems.py"
+    proc = run([sys.executable, str(script)])
+    if proc.returncode != 0:
+        fail(f"analyze_audio stems tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
+
+
 def check_blender_self_test() -> None:
     script = ROOT / "designer" / "3d" / "scripts" / "blender_check.py"
     proc = run([sys.executable, str(script), "--self-test"])
@@ -265,6 +272,7 @@ def main() -> int:
         ("python scripts", check_python_scripts),
         ("align_lyrics fixtures", check_align_lyrics),
         ("export_cues smoke", check_export_cues),
+        ("analyze_audio stems", check_analyze_audio_stems),
         ("blender_check self-test", check_blender_self_test),
     ]
     failed = 0
