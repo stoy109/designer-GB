@@ -1,6 +1,6 @@
 # Video / mograph
 
-Load from `../guide.md`. Storyboard before rendering. Lock cuts and accents to `audio-map.json` and `lyrics.json` via `../scripts/export_cues.py`. Do not invent timings. If the video uses Blender cameras or 3D objects, also load [../../3d/guide.md](../../3d/guide.md).
+Load from `../guide.md`. Storyboard before rendering. Lock cuts and accents to `audio-map.json` and `lyrics.json` via `../scripts/export_cues.py`. Do not invent timings. If the video uses Blender cameras or 3D objects, also load [../../3d/guide.md](../../3d/guide.md). For a music video or beat-synced visualizer, follow **Music-video choreography** below after the musical event map in [audio.md](audio.md).
 
 ## Timeline conversion
 
@@ -22,6 +22,18 @@ Convert each absolute boundary independently. Never accumulate rounded durations
 | Outro | Lengthen holds. Settle to a readable final frame. |
 
 Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 per second.
+
+## Music-video choreography
+
+1. **Story arc and visual worlds.** One cohesive story across the track. Each chapter gets its own visual world. Do not recycle the same central motif across separate drops.
+2. **One dominant focal point in drops.** High-energy drops and climaxes keep one clear hero: a central beam, monolith, or horizon axis. Dense particle or shard layers support that hero; they do not become unstructured clutter.
+3. **Twist transitions.** When the music shifts mood or genre (orchestral into synth, quiet buildup into the main drop), use a 0.5–1.5 s choreographed bridge. Outgoing-world elements transform, fracture, freeze, or get hijacked by the incoming world. Do not hard-cut to an unrelated scene function.
+4. **Continuous vs event-driven motion.** Continuous RMS modulation is for subtle ambience, fog, lighting, and camera breathing. Discrete hits use `age = t - t_onset` from `drum_onsets` and `other_onsets`:
+   - Spawn a discrete object on each sharp hit (shard, slash, beam, glyph) with a fast attack and short decay.
+   - Intense or chaotic passages use impulse motion: stepped rotation jumps, recoil, velocity bursts. Avoid continuous floaty `sin(t)` oscillation there.
+   - Fire directional synth streaks or ribbons from `other_onsets` + `other_centroid`. Speed, height, or angle tracks the synth melody or arpeggio (left-to-right, diagonal, and similar sweeps).
+5. **Depth, atmosphere, lyrics.** Prefer a lightweight procedural 3D camera: yaw / pitch / roll, near-plane clipping, painter's depth sort, distance fog. Render volumetric backdrop and light shafts at 1/4 resolution, then upsample. Any scrolling or animated noise backdrop must be seamlessly periodic / tileable. Never `np.roll` a non-periodic noise array; that leaves a visible seam. Lyrics are kinetic and spatially integrated; vary treatment by chapter (masked reveals, perspective-plane placement, word-level emphasis). See [lyrics.md](lyrics.md).
+6. **Preview before full encode.** Render stills for every chapter plus adjacent motion-pair frames. Inspect crowding, palette drift, text overlap, missing CJK / Unicode glyphs, and safe margins. Fix those before the full render. After encode, extract frames and run `ffprobe` on the finished MP4.
 
 ## HyperFrames
 

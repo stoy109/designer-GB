@@ -97,7 +97,7 @@ export MODAL_STEMS_URL="https://<workspace>--designer-stems-separate.modal.run"
 
 `schema_version` (currently `1`), `source` (`path`, `duration_s`, `sample_rate`, `channels`), `analysis` (`tier`, `engine`, `created_utc`, `drop_time`), `bpm` (nullable), `time_signature`, `beats`, `downbeats`, `onsets`, `energy_curve` (`hz`, `t0`, `rms` at 10 Hz; RMS is raw), `sections` (`start`, `end`, `label`, `energy`), `cue_points` (`t`, `kind`, `label`), `lyrics_meta`, `lyrics`.
 
-When `--stems` succeeds, also: `stems_meta` (`backend`, `stems_dir`, `stems` map of absolute WAV paths), `stems_energy` (`hz`, `t0`, plus a 10 Hz RMS list per available stem on the same grid as `energy_curve`), `drum_onsets` (seconds, from the drums stem). When `--stems` is set but no backend succeeds, `stems_meta.backend` is `none` and the stem curves are omitted.
+When `--stems` succeeds, also: `stems_meta` (`backend`, `stems_dir`, `stems` map of absolute WAV paths), `stems_energy` (`hz`, `t0`, plus a 10 Hz RMS list per available stem on the same grid as `energy_curve`), `drum_onsets` (seconds, from the drums stem). When `other.wav` exists, also `other_onsets` (seconds, from the other stem: synths, strings, leads, arpeggios) and `other_centroid` (10 Hz normalized spectral centroid, 0..1, same grid as `energy_curve`). When `--stems` is set but no backend succeeds, `stems_meta.backend` is `none` and the stem curves are omitted.
 
 Write compact JSON. Print a concise summary only.
 
@@ -111,6 +111,10 @@ Human or agent check:
 - Downbeat phase.
 - Drift across the track.
 - Section boundaries.
-- When stems ran: drum onsets vs the drums curve, and whether vocal / bass energy matches the sections.
+- When stems ran: drum onsets vs the drums curve, other onsets vs the other curve, and whether vocal / bass energy matches the sections.
 
 Fix with `--overrides` (JSON: `bpm`, `beats`, `downbeats`, `sections`, `time_signature`, `drop_time`). Re-run plots after overrides.
+
+## Musical event map (mandatory before chapters)
+
+Automatic `sections` labels are coarse. They can mark a drum dropout as a drop. After verification, inspect `stems_energy`, `drum_onsets`, and `other_onsets` together with the plots. Write a verified musical event map before designing chapters: real drops, drum dropouts, synth or orchestral entries, quiet buildups, and mood or genre shifts. Chapter design follows that map. Do not storyboard from section labels alone.

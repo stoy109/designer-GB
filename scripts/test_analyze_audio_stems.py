@@ -94,6 +94,8 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertNotIn("stems_meta", data)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
+            self.assertNotIn("other_onsets", data)
+            self.assertNotIn("other_centroid", data)
             self.assertTrue((plots / "overview.png").is_file())
             self.assertNotIn("stems:", proc.stdout)
 
@@ -116,6 +118,8 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertIsInstance(meta.get("skipped_reasons"), dict)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
+            self.assertNotIn("other_onsets", data)
+            self.assertNotIn("other_centroid", data)
             self.assertTrue((plots / "overview.png").is_file())
             combined = (proc.stdout + proc.stderr).lower()
             self.assertIn("stems", combined)
@@ -165,6 +169,15 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             onsets = data.get("drum_onsets")
             self.assertIsInstance(onsets, list)
             self.assertGreaterEqual(len(onsets), 2)
+            other_onsets = data.get("other_onsets")
+            self.assertIsInstance(other_onsets, list)
+            centroid = data.get("other_centroid")
+            self.assertIsInstance(centroid, list)
+            self.assertEqual(len(centroid), len(main))
+            for value in centroid:
+                self.assertIsInstance(value, (int, float))
+                self.assertGreaterEqual(float(value), 0.0)
+                self.assertLessEqual(float(value), 1.0)
             overview = plots / "overview.png"
             self.assertTrue(overview.is_file())
             self.assertGreater(overview.stat().st_size, 1000)
@@ -273,6 +286,71 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
                 paths, meta = stems_mod.separate_stems(str(audio), "auto", str(dest))
             self.assertEqual(meta["backend"], "cache")
             self.assertEqual(set(paths), set(STEM_NAMES))
+
+    def _run_cached_stems(self, tmp_path: Path, other_writer) -> dict[str, Any]:
+        wav = tmp_path / "tone.wav"
+        out = tmp_path / "audio-map.json"
+        plots = tmp_path / "plots"
+        stems_dir = tmp_path / "stems"
+        stems_dir.mkdir()
+        write_tone_wav(wav, seconds=2.0, freq=196.0)
+        write_click_wav(stems_dir / "drums.wav", seconds=2.0)
+        write_tone_wav(stems_dir / "bass.wav", seconds=2.0, freq=80.0, amp=0.4)
+        write_tone_wav(stems_dir / "vocals.wav", seconds=2.0, freq=440.0, amp=0.25)
+        other_writer(stems_dir / "other.wav")
+        proc = run_analyze(
+            [
+                str(wav),
+                "--out",
+                str(out),
+                "--plots",
+                str(plots),
+                "--stems",
+                "--stems-dir",
+                str(stems_dir),
+            ]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_other_stem_exports_onsets_from_clicks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_cached_stems(
+                Path(tmp),
+                lambda path: write_click_wav(path, seconds=2.0),
+            )
+            onsets = data.get("other_onsets")
+            self.assertIsInstance(onsets, list)
+            self.assertGreaterEqual(len(onsets), 2)
+            for t in onsets:
+                self.assertIsInstance(t, (int, float))
+                self.assertGreaterEqual(float(t), 0.0)
+                self.assertLessEqual(float(t), 2.05)
+
+    def test_other_centroid_tracks_brightness_on_10hz_grid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_low, tempfile.TemporaryDirectory() as tmp_high:
+            low = self._run_cached_stems(
+                Path(tmp_low),
+                lambda path: write_tone_wav(path, seconds=2.0, freq=180.0, amp=0.35),
+            )
+            high = self._run_cached_stems(
+                Path(tmp_high),
+                lambda path: write_tone_wav(path, seconds=2.0, freq=2400.0, amp=0.35),
+            )
+            low_curve = low.get("other_centroid")
+            high_curve = high.get("other_centroid")
+            self.assertIsInstance(low_curve, list)
+            self.assertIsInstance(high_curve, list)
+            self.assertEqual(len(low_curve), len(low["energy_curve"]["rms"]))
+            self.assertEqual(len(high_curve), len(high["energy_curve"]["rms"]))
+            self.assertGreater(len(low_curve), 10)
+            for curve in (low_curve, high_curve):
+                for value in curve:
+                    self.assertGreaterEqual(float(value), 0.0)
+                    self.assertLessEqual(float(value), 1.0)
+            low_mean = sum(float(x) for x in low_curve) / len(low_curve)
+            high_mean = sum(float(x) for x in high_curve) / len(high_curve)
+            self.assertGreater(high_mean, low_mean)
 
 
 def parse_args() -> argparse.Namespace:

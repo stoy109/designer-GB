@@ -37,6 +37,6 @@ Scripts live in `scripts/`. Run them via CLI. Do not read script bodies into con
 
 iOS and other native UI follow the same universal rules in this file. Do not duplicate mobile recipes here.
 
-Lyric or beat-synced video: analyze audio first, align lyrics second, then `scripts/export_cues.py`, then the video reference.
+Lyric or beat-synced video: analyze audio first, align lyrics second, then `scripts/export_cues.py`, then the video reference. When stems ran, write the verified musical event map in [references/audio.md](references/audio.md) before chapters.
 
 Do not invent footage, lyrics, or timings the user did not supply. Label stand-in audio and temp titles.

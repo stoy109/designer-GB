@@ -26,3 +26,7 @@ When no timed lyrics exist and the user supplied audio + plain lyrics:
 3. No text at all: `whisperX` (transcription + alignment) in a separate env. `stable-ts` is archived.
 
 Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `audio-map.json` with `--merge-into`. Then export cues with `../scripts/export_cues.py`.
+
+## On-screen treatment
+
+Lyrics in a music video are kinetic and part of the composition. Vary treatment by chapter: masked reveals, perspective-plane placement, dramatic word-level emphasis. Integrate the type into the scene. Any lyric underline or accent leaves clear vertical padding below descenders (`g`, `j`, `p`, `q`, `y`). Check missing CJK / Unicode glyphs in preview stills before the full encode.

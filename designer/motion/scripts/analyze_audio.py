@@ -503,10 +503,10 @@ def rms_curve_for_file(path: str, sr: int, target_len: int) -> list[float]:
     return vals[:target_len]
 
 
-def drum_onsets_for_file(path: str, sr: int) -> list[float]:
+def stem_onsets_for_file(path: str, sr: int) -> list[float]:
     librosa = need("librosa")
-    with tempfile.TemporaryDirectory(prefix="motion-drums-") as tmp:
-        wav_path = os.path.join(tmp, "drums.wav")
+    with tempfile.TemporaryDirectory(prefix="motion-stem-onsets-") as tmp:
+        wav_path = os.path.join(tmp, "stem.wav")
         ffmpeg_decode(path, wav_path, sr)
         y, file_sr = load_wav_mono(wav_path)
     onset_env = librosa.onset.onset_strength(y=y, sr=file_sr, hop_length=HOP)
@@ -515,6 +515,28 @@ def drum_onsets_for_file(path: str, sr: int) -> list[float]:
     )
     times = librosa.frames_to_time(frames, sr=file_sr, hop_length=HOP).tolist()
     return round_list(times)
+
+
+def centroid_curve_for_file(path: str, sr: int, target_len: int) -> list[float]:
+    librosa = need("librosa")
+    with tempfile.TemporaryDirectory(prefix="motion-stem-cent-") as tmp:
+        wav_path = os.path.join(tmp, "stem.wav")
+        ffmpeg_decode(path, wav_path, sr)
+        y, file_sr = load_wav_mono(wav_path)
+    hop_e = max(1, int(round(file_sr / ENERGY_HZ)))
+    cent = librosa.feature.spectral_centroid(
+        y=y, sr=file_sr, hop_length=hop_e, n_fft=hop_e * 2
+    )[0]
+    nyquist = max(file_sr / 2.0, 1.0)
+    vals: list[float] = []
+    for x in cent.tolist():
+        v = float(x) / nyquist
+        if not math.isfinite(v):
+            v = 0.0
+        vals.append(round(min(1.0, max(0.0, v)), 4))
+    if len(vals) < target_len:
+        vals.extend([0.0] * (target_len - len(vals)))
+    return vals[:target_len]
 
 
 def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str:
@@ -531,7 +553,11 @@ def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str
     for name in stems_mod.STEM_NAMES:
         energy[name] = rms_curve_for_file(paths[name], sr, target_len)
     amap["stems_energy"] = energy
-    amap["drum_onsets"] = drum_onsets_for_file(paths["drums"], sr)
+    amap["drum_onsets"] = stem_onsets_for_file(paths["drums"], sr)
+    other_path = paths.get("other")
+    if other_path and os.path.isfile(other_path):
+        amap["other_onsets"] = stem_onsets_for_file(other_path, sr)
+        amap["other_centroid"] = centroid_curve_for_file(other_path, sr, target_len)
     line = f"stems: backend={meta.get('backend')} dir={meta.get('stems_dir')}"
     print(line)
     return line
@@ -619,6 +645,8 @@ def main() -> None:
                 amap["stems_meta"] = {"backend": "none", "skipped_reasons": {"analysis": str(e)}}
                 amap.pop("stems_energy", None)
                 amap.pop("drum_onsets", None)
+                amap.pop("other_onsets", None)
+                amap.pop("other_centroid", None)
                 print(f"stems: backend=none skipped=analysis:{e}")
         rebuild_cues(amap)
 
