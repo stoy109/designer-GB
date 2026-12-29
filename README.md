@@ -28,8 +28,8 @@ designer/
 ├── android-compose/guide.md
 ├── motion/
 │   ├── guide.md                # cross-medium motion router
-│   ├── references/             # web, slides, video, audio, lyrics
-│   └── scripts/                # analyze_audio, align_lyrics, export_cues
+│   ├── references/             # web, slides, video, audio, lyrics, stems-backends
+│   └── scripts/                # analyze_audio, align_lyrics, export_cues, qa_sync
 └── 3d/
     ├── guide.md                # 3D router
     ├── references/             # assets, blender, look, animation, web-3d

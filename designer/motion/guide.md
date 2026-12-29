@@ -31,12 +31,17 @@ Scripts live in `scripts/`. Run them via CLI. Do not read script bodies into con
 | Slides / PPT / Keynote / Google Slides / HTML decks | [references/slides.md](references/slides.md) |
 | Video / kinetic typography / HyperFrames / Jitter / Lottie / Kdenlive / Remotion | [references/video.md](references/video.md) |
 | Audio beat / downbeat / section flow analysis | [references/audio.md](references/audio.md) + run `scripts/analyze_audio.py` (`--stems` when stems exist or can be separated) |
+| Stem backends / heavy cloud analysis | [references/stems-backends.md](references/stems-backends.md) only if separation or a heavy model is needed |
 | Per-line and per-word synced lyrics | [references/lyrics.md](references/lyrics.md) + run `scripts/align_lyrics.py` (TTML / richsync first, line-synced LRC next, plain last) |
 | Mobile (Android Compose / native) | [../android-compose/guide.md](../android-compose/guide.md) |
 | 3D scene, Blender animation, or interactive 3D | [../3d/guide.md](../3d/guide.md) |
 
 iOS and other native UI follow the same universal rules in this file. Do not duplicate mobile recipes here.
 
-Lyric or beat-synced video: analyze audio first, align lyrics second, then `scripts/export_cues.py`, then the video reference. Builder agents run `scripts/align_lyrics.py` themselves and keep looking for a TTML source for the video id before accepting a plain `lyrics.txt`. Analyze every stem file in the folder. When stems ran, write the verified musical event map and event table in [references/audio.md](references/audio.md) before chapters, including pitch contours, `micro_dropouts`, `register_shifts`, `audio_gaps`, `gaps`, `drum_bursts`, `untranscribed_vocals`, `drop_downbeats`, `energy_curve.combined`, and every stem's onsets / density / RMS. If a supplied map omits a stem file, analyze the missing stems before designing. Match visual intensity to the combined energy curve and the build-up / drop labels. For a lyric video, write the beat sheet in [references/video.md](references/video.md) and assign layouts from the vocabulary and budget in [references/lyrics.md](references/lyrics.md) before the storyboard. Chopped, stutter, drum-burst, or untranscribed-vocal passages cut to a new composition on each hit. A `gap` holds the picture on the silence, then the next hit impacts. Build-ups escalate; drops explode on every kick and strong bass hit; shatter, explosion, palette flip, and burst land on the detected drop downbeat; never freeze the picture while audio keeps going.
+## Sync rules (once)
+
+Lyric or beat-synced video: analyze audio first, align lyrics second, export cues, then storyboard from `events[]` and the tier table in [references/audio.md](references/audio.md). Builder agents run `align_lyrics.py` themselves and keep looking for a TTML source before accepting plain `lyrics.txt`. Analyze every stem file in the folder. If a supplied map omits a stem that exists, analyze it before designing.
+
+Follow `events[]`. Do not storyboard from section labels alone. Visual intensity follows `energy_curve.combined`. No freeze while audio plays; a hold is allowed only inside `audio_gaps` or `gaps`. Drop impacts land on the drop downbeat. Fill hits change composition; release on `release_s`. For a lyric video, write the beat sheet in [references/video.md](references/video.md) and assign layouts from [references/lyrics.md](references/lyrics.md). After encode, run `scripts/qa_sync.py`. Builders may not write their own hit thresholds.
 
 Do not invent footage, lyrics, or timings the user did not supply. Label stand-in audio and temp titles.
