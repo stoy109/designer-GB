@@ -119,6 +119,34 @@ def assert_pitch_contour(test: unittest.TestCase, contour: Any, target_len: int)
             test.assertIsInstance(value, (int, float))
 
 
+def write_midi_notes(path: Path, times: tuple[float, ...], ppq: int = 480, bpm: float = 120.0) -> None:
+    ticks_per_sec = ppq * bpm / 60.0
+
+    def vlq(value: int) -> bytes:
+        out = [value & 0x7F]
+        value >>= 7
+        while value:
+            out.append(0x80 | (value & 0x7F))
+            value >>= 7
+        return bytes(reversed(out))
+
+    events = bytearray()
+    last = 0
+    for t in times:
+        tick = int(round(t * ticks_per_sec))
+        events += vlq(max(0, tick - last))
+        events += bytes((0x90, 60, 96))
+        last = tick
+        off = tick + int(round(0.08 * ticks_per_sec))
+        events += vlq(max(0, off - last))
+        events += bytes((0x80, 60, 0))
+        last = off
+    events += vlq(0) + bytes((0xFF, 0x2F, 0x00))
+    header = b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big") + (1).to_bytes(2, "big") + ppq.to_bytes(2, "big")
+    track = b"MTrk" + len(events).to_bytes(4, "big") + bytes(events)
+    path.write_bytes(header + track)
+
+
 def run_analyze(args: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     merged = os.environ.copy()
     for key in ("MODAL_STEMS_URL", "MVSEP_API_TOKEN", "HF_STEMS_SPACE", "HF_TOKEN"):
@@ -163,6 +191,10 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertNotIn("bass_pitch", data)
             self.assertNotIn("micro_dropouts", data)
             self.assertNotIn("register_shifts", data)
+            hpss = data.get("hpss") or {}
+            self.assertTrue(hpss.get("weaker_than_stems"))
+            self.assertIsInstance(hpss.get("perc_onsets"), list)
+            self.assertIsInstance(hpss.get("harm_onsets"), list)
             self.assertTrue((plots / "overview.png").is_file())
             self.assertNotIn("stems:", proc.stdout)
 
@@ -192,6 +224,10 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertNotIn("bass_pitch", data)
             self.assertNotIn("micro_dropouts", data)
             self.assertNotIn("register_shifts", data)
+            hpss = data.get("hpss") or {}
+            self.assertTrue(hpss.get("weaker_than_stems"))
+            self.assertIsInstance(hpss.get("perc_onsets"), list)
+            self.assertIsInstance(hpss.get("harm_onsets"), list)
             self.assertTrue((plots / "overview.png").is_file())
             combined = (proc.stdout + proc.stderr).lower()
             self.assertIn("stems", combined)
@@ -243,6 +279,18 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertGreaterEqual(len(onsets), 2)
             other_onsets = data.get("other_onsets")
             self.assertIsInstance(other_onsets, list)
+            stem_onsets = data.get("stem_onsets") or {}
+            for name in STEM_NAMES:
+                self.assertIsInstance(stem_onsets.get(name), list)
+            self.assertEqual(stem_onsets.get("drums"), onsets)
+            self.assertEqual(stem_onsets.get("other"), other_onsets)
+            self.assertIsInstance(data.get("vocal_onsets"), list)
+            self.assertIsInstance(data.get("bass_onsets"), list)
+            density = data.get("stem_onset_density") or {}
+            self.assertEqual(density.get("window_s"), 2.0)
+            for name in STEM_NAMES:
+                self.assertIsInstance(density.get(name), list)
+            self.assertNotIn("hpss", data)
             centroid = data.get("other_centroid")
             self.assertIsInstance(centroid, list)
             self.assertEqual(len(centroid), len(main))
@@ -560,6 +608,56 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertGreaterEqual(float(plunge["delta_semitones"]), 8.0)
             self.assertIn("centroid_delta", plunge)
             self.assertIn("bass_ratio", plunge)
+
+    def test_extra_fx_hits_synth_and_midi_are_analyzed(self) -> None:
+        seconds = 4.0
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "tone.wav"
+            out = tmp_path / "audio-map.json"
+            plots = tmp_path / "plots"
+            stems_dir = tmp_path / "stems"
+            stems_dir.mkdir()
+            write_tone_wav(wav, seconds=seconds, freq=196.0)
+            write_click_wav(stems_dir / "drums.wav", seconds=seconds)
+            write_tone_wav(stems_dir / "bass.wav", seconds=seconds, freq=80.0, amp=0.4)
+            write_tone_wav(stems_dir / "vocals.wav", seconds=seconds, freq=440.0, amp=0.25)
+            write_tone_wav(stems_dir / "other.wav", seconds=seconds, freq=330.0, amp=0.2)
+            dense = tuple(0.40 + i * 0.12 for i in range(11))
+            write_click_wav(stems_dir / "fx.wav", seconds=seconds, clicks=dense)
+            write_click_wav(stems_dir / "hits.wav", seconds=seconds, clicks=(1.1, 2.4))
+            write_click_wav(stems_dir / "synth.wav", seconds=seconds, clicks=(0.5, 1.6, 2.7, 3.8))
+            write_midi_notes(stems_dir / "melody.mid", (0.5, 1.5, 2.5, 3.5))
+            proc = run_analyze(
+                [
+                    str(wav),
+                    "--out",
+                    str(out),
+                    "--plots",
+                    str(plots),
+                    "--stems",
+                    "--stems-dir",
+                    str(stems_dir),
+                ]
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            energy = data.get("stems_energy") or {}
+            stem_onsets = data.get("stem_onsets") or {}
+            density = data.get("stem_onset_density") or {}
+            for name in ("fx", "hits", "synth"):
+                self.assertIsInstance(energy.get(name), list)
+                self.assertEqual(len(energy.get(name) or []), len(data["energy_curve"]["rms"]))
+                self.assertIsInstance(stem_onsets.get(name), list)
+                self.assertGreaterEqual(len(stem_onsets.get(name) or []), 2)
+                self.assertIsInstance(density.get(name), list)
+            self.assertGreaterEqual(max(density.get("fx") or [0]), 8)
+            midi_onsets = stem_onsets.get("melody") or data.get("melody_onsets")
+            self.assertIsInstance(midi_onsets, list)
+            self.assertGreaterEqual(len(midi_onsets), 4)
+            stems_map = ((data.get("stems_meta") or {}).get("stems") or {})
+            for name in ("fx", "hits", "synth", "melody"):
+                self.assertIn(name, stems_map)
 
 
 def parse_args() -> argparse.Namespace:
