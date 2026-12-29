@@ -151,6 +151,7 @@ def run_analyze(args: list[str], env: dict[str, str] | None = None) -> subproces
     merged = os.environ.copy()
     for key in ("MODAL_STEMS_URL", "MVSEP_API_TOKEN", "HF_STEMS_SPACE", "HF_TOKEN"):
         merged.pop(key, None)
+    merged["DESIGNER_SKIP_LIGHT_INSTALL"] = "1"
     if env:
         merged.update(env)
     return subprocess.run(

@@ -11,10 +11,10 @@ python3 "<skill-root>/motion/scripts/qa_sync.py" --video cut.mp4 --audio-map aud
 ## Light local default
 
 1. FFmpeg decode to mono WAV.
-2. Beats/downbeats: **Beat This!** (`beat-this`, MIT) `File2Beats(checkpoint_path="final0", device="cpu", dbn=False)`. Install CPU torch first: `pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu`, then `pip install beat-this`. If Beat This! is missing, fall back to librosa and set `analysis.downbeat_confidence` to `low`. `--tier 1` forces librosa. `--tier 2` requires Beat This!.
+2. Beats/downbeats: **Beat This!** (`beat-this`, MIT) `File2Beats(checkpoint_path="final0", device="cpu", dbn=False)`. First step: attempt install of CPU torch (`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu`) and `beat-this`. Fall back to librosa only after a logged install or run failure; record `analysis.beat_this_error` and set `analysis.downbeat_confidence` to `low`. Fallback without an attempted install is a failure. `--tier 1` forces librosa. `--tier 2` requires Beat This!.
 3. librosa **1.0.1** on Python 3.12, **1.1.0** on Python >= 3.13, for onsets, RMS, HPSS, and energy.
-4. Drum classes: **ADTOF-pytorch** on the drums stem (fallback: mix). `pip install git+https://github.com/xavriley/ADTOF-pytorch.git`. Original ADTOF is **CC BY-NC-SA 4.0**. The PyTorch port has **no license file**. Treat ADTOF as **non-commercial**. For commercial work, or when ADTOF is not installed, use band-split librosa onsets (`analysis.drum_hits_source=band-split`).
-5. Fills: kick+snare+tom+crash density in a ±0.6-beat window vs the quieter side of the surrounding 8 beats. A loud groove is not a fill. `release_s` is the first downbeat at or after the last hit, with ~80 ms tolerance. If the next section is quieter, `release_kind=settle`.
+4. Drum classes: **ADTOF-pytorch** on the drums stem (fallback: mix). First step: attempt `pip install git+https://github.com/xavriley/ADTOF-pytorch.git`. Fall back to band-split only after a logged install or run failure; record `analysis.adtof_error`. Original ADTOF is **CC BY-NC-SA 4.0**. The PyTorch port has **no license file**. Treat ADTOF as **non-commercial**. For commercial work, use band-split librosa onsets (`analysis.drum_hits_source=band-split`).
+5. Fills: kick+snare+tom+crash density in a ±0.6-beat window vs the quieter side of the surrounding 8 beats. A loud groove is not a fill. If fill-density hits continue within ~1 beat after a candidate `release_s`, extend or chain the burst. `release_s` is the first downbeat at or after the last hit, with ~80 ms tolerance. A release must not be followed by more fill-density hits within 1 beat. If the next section is quieter, `release_kind=settle`.
 6. Sections: union of energy-curve bounds, stem entry/exit, and optional imported cloud bounds, all snapped to downbeats. Label from stems and energy (`intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`). Do not trust cloud structure labels.
 7. Stems: reuse cache, else the backend chain in [stems-backends.md](stems-backends.md). Default local separator is demucs `htdemucs`. Heavy separators stay off the default path.
 
@@ -32,7 +32,7 @@ Call details, auth, cost, and live-status notes: [stems-backends.md](stems-backe
 
 ## `audio-map.json` schema v2
 
-Builder input is sorted `events[]`: `{t, type, stem, strength, tier, group_id?, release_s?}`. Keep raw lists for debug: `beats`, `downbeats`, `bars`, `drum_hits[{t,cls,strength}]`, `fills[{start,end,hits,kind,release_s,release_kind}]`, `gaps`, `drops`, `buildups`, `trills`, `untranscribed_vocals`, `sections[{start,end,label,energy,source}]`, `energy_curve` (10 Hz `rms` + `combined`), `drop_downbeats`, `audio_gaps`. `analysis` records `beat_source`, `downbeat_confidence`, and `drum_hits_source`. Schema v1 maps still export cues; new analysis writes version 2.
+Builder input is sorted `events[]`: `{t, type, stem, strength, tier, group_id?, release_s?}`. Keep raw lists for debug: `beats`, `downbeats`, `bars`, `drum_hits[{t,cls,strength}]`, `fills[{start,end,hits,kind,release_s,release_kind}]`, `gaps`, `drops`, `buildups`, `trills`, `untranscribed_vocals`, `sections[{start,end,label,energy,source}]`, `energy_curve` (10 Hz `rms` + `combined`), `drop_downbeats`, `audio_gaps`. `analysis` records `beat_source`, `downbeat_confidence`, `drum_hits_source`, `light_install_attempted`, `beat_this_error`, and `adtof_error`. Schema v1 maps still export cues; new analysis writes version 2.
 
 When stems ran, also `stems_meta`, `stems_energy`, per-stem onsets/density/RMS, pitch contours, `micro_dropouts`, `register_shifts`. Extra stems in the folder (`fx`, `hits`, `synth`, `inst`, melody MIDI) are analyzed too. Without stems, HPSS is the weaker split.
 
@@ -45,7 +45,7 @@ Gaps: sharp RMS drop ≥ ~120 ms. Tag `followed_by_fill` when a fill starts with
 | Audio event | Tier |
 | --- | --- |
 | Section boundary, drop downbeat, gap shot, vocal chop | T4 hard cut |
-| Fill/burst hit | T3 composition change, escalating |
+| Fill/burst hit | T3 composition change, escalating. Sliding a panel or recoloring inside one held composition does not count. A text-block jump or camera/world change does. |
 | Fill `release_s` | T4 payoff, or T3 settle into a quieter section |
 | Build-up | rising T2/T3 density; no release before the drop |
 | Lyric syllable | T2 text motion |
@@ -55,11 +55,11 @@ Gaps: sharp RMS drop ≥ ~120 ms. Tag `followed_by_fill` when a fill starts with
 
 When events fall within 2 frames, keep one response: drop > section > gap shot > fill release > fill hit > vocal chop > lyric > groove. At most one T4 per 2 frames. Hits closer than 3 frames merge. Full-screen flashes stay under 3 per second. Do not invent T4 cuts on groove hits missing from `events[]`.
 
-Tension: ramp at least 3 of cut rate, camera speed, density, scale, contrast across a build. Each fill hit changes composition. Release on `release_s`, not the lyric-line end. A gap holds only for the gap, then the shot impacts. After a drop, keep motion and reduce density. Layout budget stays in [lyrics.md](lyrics.md).
+Tension: ramp at least 3 of cut rate, camera speed, density, scale, contrast across a build. Each fill hit changes composition. Release on `release_s`, not the lyric-line end. A gap holds only for the gap, then the shot impacts. After a drop, keep motion and reduce density. No T4 in the last ~1 beat before a drop unless `events[]` marks an explicit anticipation. `early_drop_t4` is a miss the builder must fix. Layout budget stays in [lyrics.md](lyrics.md).
 
 ## QA
 
-Run `qa_sync.py` on the preview or encode. It writes `qa_report.json` and exits 1 on a miss. Builders may not set thresholds. Metrics are local-median-relative MAD, layout, and histogram on 160×90 gray at 30 fps. Required T4/T3 events must hit; fills need ≥80% of hits at T3 and no two consecutive misses; drop T4 lands within ±1 frame and not in the prior 1 s; no freeze > 0.25 s outside gaps.
+Run `qa_sync.py` on the preview or encode. It writes `qa_report.json` and exits 1 on a miss. Builders may not set thresholds. Metrics are local-median-relative MAD, layout, histogram, and a coarse edge/structure map on 160×90 gray at 30 fps. T3/T4 need a composition change; a sliding bar fails. Required T4/T3 events must hit; fills need ≥80% of hits at T3 and no two consecutive misses; drop T4 lands within ±1 frame and not in the prior ~1 beat / 1 s; build-up needs a 3-step ramp in cut rate, motion, brightness, or contrast; lyric-tied events need readable type at ±2 frames; no freeze > 0.25 s outside gaps. Fix every miss, including `early_drop_t4`.
 
 Human check still covers half/double-time, downbeat phase, drift, section bounds vs `energy_curve.combined`, and low-confidence librosa downbeats. Fix with `--overrides`.
 

@@ -15,6 +15,7 @@ import unittest
 import wave
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "designer" / "motion" / "scripts" / "analyze_audio.py"
@@ -76,6 +77,7 @@ def run_analyze(args: list[str]) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     for key in ("MODAL_STEMS_URL", "MVSEP_API_TOKEN", "HF_STEMS_SPACE", "HF_TOKEN"):
         env.pop(key, None)
+    env["DESIGNER_SKIP_LIGHT_INSTALL"] = "1"
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         capture_output=True,
@@ -125,6 +127,41 @@ class KineticUnitTests(unittest.TestCase):
         self.assertGreaterEqual(group["end"], 4.75)
         self.assertAlmostEqual(float(group["release_s"]), 4.8, delta=0.08)
 
+    def test_fill_with_mid_burst_downbeat_stays_one_burst(self) -> None:
+        import kinetic
+
+        beats = [i * 0.42 for i in range(100)]
+        downbeats = [35.643 - 1.68, 35.643, 35.643 + 1.68]
+        groove = []
+        t = 30.0
+        while t < 40.0:
+            groove.append({"t": round(t, 3), "cls": "kick", "strength": 0.6})
+            t += 0.42
+        burst = [33.99, 34.20, 34.41, 34.62, 34.83, 35.04, 35.25, 35.55, 35.94, 36.25, 36.46, 36.73]
+        hits = sorted(
+            groove + [{"t": x, "cls": "snare", "strength": 0.9} for x in burst],
+            key=lambda h: h["t"],
+        )
+        fills = kinetic.detect_fills(hits, beats, downbeats)
+        covering = [
+            item
+            for item in fills
+            if float(item["start"]) <= 34.05 and float(item["end"]) >= 36.70
+        ]
+        chained = [
+            item
+            for item in fills
+            if float(item["start"]) <= 34.05 or float(item["end"]) >= 36.70
+        ]
+        self.assertTrue(covering or (len(chained) >= 1 and max(float(f["end"]) for f in fills) >= 36.70), fills)
+        last = max(fills, key=lambda item: float(item["end"]))
+        self.assertGreaterEqual(float(last["end"]), 36.70, fills)
+        self.assertGreater(float(last["release_s"]), 36.70, fills)
+        for item in fills:
+            rel = float(item["release_s"])
+            later = [h for h in burst if rel < h <= rel + 0.42]
+            self.assertEqual(later, [], (item, later))
+
     def test_plain_groove_is_not_a_fill(self) -> None:
         import kinetic
 
@@ -158,6 +195,33 @@ class KineticUnitTests(unittest.TestCase):
         self.assertTrue(any(abs(t - 2.1) < 0.05 for t in times), times)
         self.assertFalse(any(abs(t - 0.5) < 0.05 for t in times), times)
         self.assertFalse(any(abs(t - 3.5) < 0.05 for t in times), times)
+
+    def test_light_tools_attempt_install_before_fallback(self) -> None:
+        import analyze_audio
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            class Proc:
+                returncode = 1
+                stdout = ""
+                stderr = "simulated install failure"
+            return Proc()
+
+        with mock.patch.object(analyze_audio, "light_tool_available", return_value=False), mock.patch.object(
+            analyze_audio.subprocess, "run", side_effect=fake_run
+        ):
+            status = analyze_audio.ensure_light_tools(want_beat_this=True, want_adtof=True)
+        joined = [" ".join(c) for c in calls]
+        self.assertTrue(any("download.pytorch.org/whl/cpu" in line for line in joined), joined)
+        self.assertTrue(any("beat-this" in line or "beat_this" in line for line in joined), joined)
+        self.assertTrue(any("ADTOF-pytorch" in line for line in joined), joined)
+        self.assertFalse(status["beat_this"])
+        self.assertFalse(status["adtof"])
+        self.assertTrue(status["beat_this_error"])
+        self.assertTrue(status["adtof_error"])
+        self.assertTrue(status["install_attempted"])
 
     def test_priority_keeps_highest_tier_when_events_collide(self) -> None:
         import kinetic
@@ -329,6 +393,93 @@ class QaSyncTests(unittest.TestCase):
             self.assertTrue(report.is_file())
             payload = json.loads(report.read_text(encoding="utf-8"))
             self.assertGreaterEqual(len(payload.get("misses") or []), 1)
+
+    def test_panel_slide_is_not_t3_or_t4(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        n = 40
+        frames = np.full((n, qa_sync.H, qa_sync.W), 25, dtype=np.float32)
+        frames[:, 15:75, 20:90] = 80
+        frames[10:, 15:75, 20:90] = 160  # recolor inside one held composition
+        mad, layout, hist, structure = qa_sync.features(frames)
+        m = qa_sync.measure_at(mad, layout, hist, 10 / 30.0, 30.0, structure)
+        old_t3 = m["layout"] >= max(0.25, 2.5 * m["layout_med"]) or m["mad"] >= max(12.0, 3.0 * m["mad_med"])
+        self.assertTrue(old_t3)
+        self.assertFalse(
+            qa_sync.hit_t3(
+                m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+            )
+        )
+        self.assertFalse(
+            qa_sync.hit_t4(
+                m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+            )
+        )
+
+    def test_composition_jump_counts_as_t3(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        n = 40
+        frames = np.full((n, qa_sync.H, qa_sync.W), 20, dtype=np.float32)
+        frames[:20, 10:40, 10:50] = 200
+        frames[20:, :, :] = 20
+        frames[20:, 50:80, 90:150] = 220
+        mad, layout, hist, structure = qa_sync.features(frames)
+        m = qa_sync.measure_at(mad, layout, hist, 20 / 30.0, 30.0, structure)
+        self.assertTrue(
+            qa_sync.hit_t3(
+                m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+            )
+            or qa_sync.hit_t4(
+                m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+            )
+        )
+
+    def test_flat_buildup_and_early_drop_t4_fail(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        fps = 30.0
+        n = 180
+        frames = np.full((n, qa_sync.H, qa_sync.W), 25, dtype=np.float32)
+        # early T4-like cut 0.8s before drop at t=5.0
+        frames[int(4.2 * fps) :] = 200
+        amap = {
+            "events": [{"t": 5.0, "type": "drop", "tier": 4}],
+            "fills": [],
+            "gaps": [],
+            "audio_gaps": [],
+            "drop_downbeats": [{"t": 5.0}],
+            "buildups": [{"start": 2.0, "end": 5.0}],
+            "beats": [i * 0.5 for i in range(20)],
+        }
+        report = qa_sync.qa_map(frames, amap, fps)
+        types = {m["type"] for m in report["misses"]}
+        self.assertIn("buildup_ramp", types)
+        self.assertIn("early_drop_t4", types)
+
+    def test_lyric_syllable_must_be_readable_at_event(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        fps = 30.0
+        n = 60
+        frames = np.full((n, qa_sync.H, qa_sync.W), 18, dtype=np.float32)
+        # word appears ~0.7s late
+        frames[40:50, 30:50, 40:110] = 230
+        amap = {
+            "events": [{"t": 0.70, "type": "lyric", "tier": 2, "lyric": "stay"}],
+            "lyrics": [{"start": 0.70, "end": 1.10, "text": "stay", "words": [{"start": 0.70, "end": 1.10, "text": "stay"}]}],
+            "fills": [],
+            "gaps": [],
+            "audio_gaps": [],
+            "buildups": [],
+        }
+        report = qa_sync.qa_map(frames, amap, fps)
+        types = {m["type"] for m in report["misses"]}
+        self.assertIn("lyric_unreadable", types)
 
 
 def parse_args() -> argparse.Namespace:
