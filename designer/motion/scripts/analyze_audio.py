@@ -332,8 +332,18 @@ def plot_maps(
         draw(ax, 0, duration, "overview")
         hz = float(stems_energy.get("hz") or ENERGY_HZ)
         t0 = float(stems_energy.get("t0") or 0.0)
-        colors = {"drums": "#b45309", "bass": "#1d4ed8", "vocals": "#be185d", "other": "#0f766e"}
-        for name in stems_mod.STEM_NAMES:
+        colors = {
+            "drums": "#b45309",
+            "bass": "#1d4ed8",
+            "vocals": "#be185d",
+            "other": "#0f766e",
+            "fx": "#7c3aed",
+            "hits": "#be123c",
+            "synth": "#0369a1",
+            "inst": "#3f6212",
+        }
+        stem_names = [name for name in stems_energy.keys() if name not in {"hz", "t0"}]
+        for name in stem_names:
             curve = stems_energy.get(name) or []
             if not curve:
                 continue
@@ -342,7 +352,7 @@ def plot_maps(
         ax_stems.set_xlim(0, duration)
         ax_stems.set_ylabel("rms")
         ax_stems.set_xlabel("s")
-        ax_stems.legend(loc="upper right", fontsize=7, ncol=4, frameon=False)
+        ax_stems.legend(loc="upper right", fontsize=7, ncol=min(4, max(1, len(stem_names))), frameon=False)
         ax_stems.set_title("stems", fontsize=9)
     else:
         fig, ax = plt.subplots(figsize=(12, 3.2), dpi=110)
@@ -399,6 +409,10 @@ def analyze_tier1(y: Any, sr: int, time_signature: str) -> dict[str, Any]:
         onset_envelope=onset_env, sr=sr, hop_length=HOP, units="frames"
     )
     onset_times = librosa.frames_to_time(onset_frames, sr=sr, hop_length=HOP).tolist()
+    perc_frames = librosa.onset.onset_detect(y=y_perc, sr=sr, hop_length=HOP, units="frames")
+    harm_frames = librosa.onset.onset_detect(y=y_harm, sr=sr, hop_length=HOP, units="frames")
+    perc_onsets = librosa.frames_to_time(perc_frames, sr=sr, hop_length=HOP).tolist()
+    harm_onsets = librosa.frames_to_time(harm_frames, sr=sr, hop_length=HOP).tolist()
     frame_times = librosa.frames_to_time(np.arange(len(onset_env)), sr=sr, hop_length=HOP).tolist()
     meter = meter_beats(time_signature)
     downbeats = heuristic_downbeats(beat_times, frame_times, onset_env.tolist(), meter)
@@ -473,6 +487,11 @@ def analyze_tier1(y: Any, sr: int, time_signature: str) -> dict[str, Any]:
         "sections": sections,
         "drop_time": drop_time,
         "engine": f"librosa-{getattr(librosa, '__version__', '?')}",
+        "hpss": {
+            "weaker_than_stems": True,
+            "perc_onsets": round_list(perc_onsets),
+            "harm_onsets": round_list(harm_onsets),
+        },
     }
 
 
@@ -515,6 +534,90 @@ def stem_onsets_for_file(path: str, sr: int) -> list[float]:
     )
     times = librosa.frames_to_time(frames, sr=file_sr, hop_length=HOP).tolist()
     return round_list(times)
+
+
+def onset_density_windows(
+    onsets: list[float], duration: float, window_s: float = 2.0, hop_s: float = 1.0
+) -> list[int]:
+    counts: list[int] = []
+    t = 0.0
+    end = max(duration, window_s)
+    while t < end:
+        counts.append(sum(1 for onset in onsets if t <= float(onset) < t + window_s))
+        t += hop_s
+        if t >= duration and counts:
+            break
+    return counts or [0]
+
+
+def _read_vlq(data: bytes, i: int) -> tuple[int, int]:
+    value = 0
+    while i < len(data):
+        byte = data[i]
+        i += 1
+        value = (value << 7) | (byte & 0x7F)
+        if byte < 0x80:
+            break
+    return value, i
+
+
+def midi_note_onsets(path: str) -> list[float]:
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) < 14 or data[:4] != b"MThd":
+        return []
+    header_len = int.from_bytes(data[4:8], "big")
+    ntrks = int.from_bytes(data[10:12], "big")
+    division = int.from_bytes(data[12:14], "big")
+    if division <= 0 or division & 0x8000:
+        return []
+    i = 8 + header_len
+    tempo = 500000
+    onsets: list[float] = []
+    for _ in range(ntrks):
+        if i + 8 > len(data) or data[i : i + 4] != b"MTrk":
+            break
+        size = int.from_bytes(data[i + 4 : i + 8], "big")
+        i += 8
+        end = min(len(data), i + size)
+        tick = 0
+        running = 0
+        while i < end:
+            delta, i = _read_vlq(data, i)
+            tick += delta
+            if i >= end:
+                break
+            status = data[i]
+            if status < 0x80:
+                status = running
+            else:
+                i += 1
+                running = status if status < 0xF0 else 0
+            if status == 0xFF:
+                if i >= end:
+                    break
+                meta = data[i]
+                i += 1
+                length, i = _read_vlq(data, i)
+                payload = data[i : i + length]
+                i += length
+                if meta == 0x51 and len(payload) == 3:
+                    tempo = int.from_bytes(payload, "big") or tempo
+                continue
+            if status in {0xF0, 0xF7}:
+                length, i = _read_vlq(data, i)
+                i += length
+                continue
+            kind = status & 0xF0
+            nbytes = 1 if kind in {0xC0, 0xD0} else 2
+            payload = data[i : i + nbytes]
+            i += nbytes
+            if kind == 0x90 and len(payload) == 2 and payload[1] > 0:
+                seconds = (tick * tempo) / (division * 1_000_000.0)
+                onsets.append(round(seconds, 3))
+        i = end
+    onsets.sort()
+    return onsets
 
 
 def centroid_curve_for_file(path: str, sr: int, target_len: int) -> list[float]:
@@ -735,14 +838,45 @@ def attach_stems(amap: dict[str, Any], args: argparse.Namespace, sr: int) -> str
         print(line)
         return line
     target_len = len((amap.get("energy_curve") or {}).get("rms") or [])
+    duration = float((amap.get("source") or {}).get("duration_s") or 0.0)
+    extra = stems_mod.collect_extra_stem_files(stems_dir, paths)
+    all_paths = dict(paths)
+    all_paths.update(extra)
     energy: dict[str, Any] = {"hz": ENERGY_HZ, "t0": 0.0}
-    for name in stems_mod.STEM_NAMES:
-        energy[name] = rms_curve_for_file(paths[name], sr, target_len)
+    stem_onsets: dict[str, list[float]] = {}
+    density: dict[str, Any] = {"window_s": 2.0, "hop_s": 1.0, "t0": 0.0}
+    for name, path in all_paths.items():
+        if name == "melody":
+            continue
+        if not path or not os.path.isfile(path):
+            continue
+        energy[name] = rms_curve_for_file(path, sr, target_len)
+        stem_onsets[name] = stem_onsets_for_file(path, sr)
+        density[name] = onset_density_windows(stem_onsets[name], duration)
+    midi_path = extra.get("melody")
+    if midi_path and os.path.isfile(midi_path):
+        stem_onsets["melody"] = midi_note_onsets(midi_path)
+        density["melody"] = onset_density_windows(stem_onsets["melody"], duration)
+        all_paths["melody"] = os.path.abspath(midi_path)
     amap["stems_energy"] = energy
-    amap["drum_onsets"] = stem_onsets_for_file(paths["drums"], sr)
+    amap["stem_onsets"] = stem_onsets
+    amap["stem_onset_density"] = density
+    amap["drum_onsets"] = stem_onsets.get("drums") or stem_onsets_for_file(paths["drums"], sr)
+    if "vocals" in stem_onsets:
+        amap["vocal_onsets"] = stem_onsets["vocals"]
+    if "bass" in stem_onsets:
+        amap["bass_onsets"] = stem_onsets["bass"]
+    if "melody" in stem_onsets:
+        amap["melody_onsets"] = stem_onsets["melody"]
+    meta_stems = dict(meta.get("stems") or {})
+    for name, path in all_paths.items():
+        if path:
+            meta_stems[name] = os.path.abspath(path)
+    meta["stems"] = meta_stems
+    amap["stems_meta"] = meta
     other_path = paths.get("other")
     if other_path and os.path.isfile(other_path):
-        amap["other_onsets"] = stem_onsets_for_file(other_path, sr)
+        amap["other_onsets"] = stem_onsets.get("other") or stem_onsets_for_file(other_path, sr)
         amap["other_centroid"] = centroid_curve_for_file(other_path, sr, target_len)
         fmin, fmax = PITCH_BOUNDS["other"]
         amap["other_pitch"] = pitch_contour_for_file(
@@ -832,6 +966,7 @@ def main() -> None:
             "beats": beats,
             "downbeats": downbeats,
             "onsets": tier1["onsets"],
+            "hpss": tier1["hpss"],
             "energy_curve": tier1["energy_curve"],
             "sections": tier1["sections"],
             "cue_points": [],
@@ -860,7 +995,14 @@ def main() -> None:
                 amap.pop("bass_pitch", None)
                 amap.pop("micro_dropouts", None)
                 amap.pop("register_shifts", None)
+                amap.pop("stem_onsets", None)
+                amap.pop("stem_onset_density", None)
+                amap.pop("vocal_onsets", None)
+                amap.pop("bass_onsets", None)
+                amap.pop("melody_onsets", None)
                 print(f"stems: backend=none skipped=analysis:{e}")
+        if amap.get("stems_energy"):
+            amap.pop("hpss", None)
         rebuild_cues(amap)
 
         out_dir = os.path.dirname(os.path.abspath(args.out))

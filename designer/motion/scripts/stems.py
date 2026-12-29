@@ -24,6 +24,8 @@ from concurrent.futures import TimeoutError as FutTimeout
 from typing import Any, Callable
 
 STEM_NAMES = ("drums", "bass", "vocals", "other")
+EXTRA_STEM_NAMES = ("fx", "hits", "synth", "inst")
+MIDI_EXTS = {".mid", ".midi"}
 AUTO_ORDER = ("modal", "mvsep", "hf", "onnx", "demucs")
 USER_AGENT = "designer-motion/1.0 (+https://github.com/stoy109/designer-GB)"
 AUDIO_EXTS = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
@@ -96,10 +98,28 @@ def _multipart(fields: dict[str, str], files: dict[str, tuple[str, bytes, str]])
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def _name_matches(base: str, name: str) -> bool:
+    return re.search(rf"(^|[^a-z]){re.escape(name)}([^a-z]|$)", base) is not None
+
+
 def stem_from_name(path: str) -> str | None:
     base = os.path.splitext(os.path.basename(path).lower())[0]
     for name in STEM_NAMES:
-        if re.search(rf"(^|[^a-z]){re.escape(name)}([^a-z]|$)", base):
+        if _name_matches(base, name):
+            return name
+    return None
+
+
+def extra_stem_from_name(path: str) -> str | None:
+    base = os.path.splitext(os.path.basename(path).lower())[0]
+    aliases = {
+        "fx": ("fx", "sfx", "effects"),
+        "hits": ("hits", "hit"),
+        "synth": ("synth",),
+        "inst": ("inst", "instrumental", "instruments"),
+    }
+    for name, keys in aliases.items():
+        if any(_name_matches(base, key) for key in keys):
             return name
     return None
 
@@ -116,6 +136,31 @@ def collect_stem_files(root: str) -> dict[str, str]:
             name = stem_from_name(fn)
             if name and name not in found:
                 found[name] = os.path.join(dirpath, fn)
+    return found
+
+
+def collect_extra_stem_files(root: str, used: dict[str, str] | None = None) -> dict[str, str]:
+    found: dict[str, str] = {}
+    used_paths = {os.path.abspath(p) for p in (used or {}).values() if p}
+    if not os.path.isdir(root):
+        return found
+    for dirpath, _, filenames in os.walk(root):
+        for fn in filenames:
+            path = os.path.join(dirpath, fn)
+            ext = os.path.splitext(fn)[1].lower()
+            if ext in MIDI_EXTS:
+                if "melody" not in found:
+                    found["melody"] = path
+                continue
+            if ext not in AUDIO_EXTS:
+                continue
+            if os.path.abspath(path) in used_paths:
+                continue
+            if stem_from_name(fn):
+                continue
+            name = extra_stem_from_name(fn)
+            if name and name not in found:
+                found[name] = path
     return found
 
 

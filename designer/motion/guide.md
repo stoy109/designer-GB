@@ -30,13 +30,13 @@ Scripts live in `scripts/`. Run them via CLI. Do not read script bodies into con
 | Web UI / scroll narrative / View Transitions | [references/web.md](references/web.md) |
 | Slides / PPT / Keynote / Google Slides / HTML decks | [references/slides.md](references/slides.md) |
 | Video / kinetic typography / HyperFrames / Jitter / Lottie / Kdenlive / Remotion | [references/video.md](references/video.md) |
-| Audio beat / downbeat / section flow analysis | [references/audio.md](references/audio.md) + run `scripts/analyze_audio.py` (`--stems` optional) |
+| Audio beat / downbeat / section flow analysis | [references/audio.md](references/audio.md) + run `scripts/analyze_audio.py` (`--stems` when stems exist or can be separated) |
 | Per-line and per-word synced lyrics | [references/lyrics.md](references/lyrics.md) + run `scripts/align_lyrics.py` |
 | Mobile (Android Compose / native) | [../android-compose/guide.md](../android-compose/guide.md) |
 | 3D scene, Blender animation, or interactive 3D | [../3d/guide.md](../3d/guide.md) |
 
 iOS and other native UI follow the same universal rules in this file. Do not duplicate mobile recipes here.
 
-Lyric or beat-synced video: analyze audio first, align lyrics second, then `scripts/export_cues.py`, then the video reference. When stems ran, write the verified musical event map in [references/audio.md](references/audio.md) before chapters, including pitch contours, `micro_dropouts`, and `register_shifts`. For a lyric video, write the beat sheet in [references/video.md](references/video.md) before the storyboard.
+Lyric or beat-synced video: analyze audio first, align lyrics second, then `scripts/export_cues.py`, then the video reference. Analyze every stem file in the folder. When stems ran, write the verified musical event map and event table in [references/audio.md](references/audio.md) before chapters, including pitch contours, `micro_dropouts`, `register_shifts`, and every stem's onsets / density / RMS. If a supplied map omits a stem file, analyze the missing stems before designing. For a lyric video, write the beat sheet in [references/video.md](references/video.md) before the storyboard.
 
 Do not invent footage, lyrics, or timings the user did not supply. Label stand-in audio and temp titles.

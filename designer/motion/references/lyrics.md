@@ -29,7 +29,7 @@ Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `a
 
 ## On-screen treatment
 
-Lyrics in a music video are kinetic and part of the composition. Drive per-word motion from `words[]` timestamps and `drum_onsets`. Static centered karaoke-subtitle mode is not the default: parking every lyric line motionless in the top or bottom center and only swapping word color from white to yellow or an accent is not kinetic typography.
+Lyrics in a music video are kinetic and part of the composition. Drive per-word motion from `words[]` timestamps and `drum_onsets`. Vocal chops or samples in fx/instrument stems are not the sung line; give them their own kinetic hit from the event table in [audio.md](audio.md) even when no lyric is on screen. Static centered karaoke-subtitle mode is not the default: parking every lyric line motionless in the top or bottom center and only swapping word color from white to yellow or an accent is not kinetic typography.
 
 Per-word kinetic motion includes masked baseline slide-up reveals, directional word glides, elastic scale or tracking punch on stressed or hook words, stutter or echo hits on repeated syllables or words (for example "I, I, I..."), and rhythmic word-by-word stacking. Split-word hook punches (for example `SUN` then `SHINE`) render every part before the next lyric line. Sample a frame at each punch timestamp.
 
