@@ -203,24 +203,307 @@ def label_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     energies = [float(s.get("energy") or 0) for s in sections]
     max_e = max(energies) if energies else 0
     n = len(sections)
+    peak_labels = {"drop", "peak", "chorus"}
     for i, sec in enumerate(sections):
         if sec.get("label"):
             continue
         e = energies[i]
+        prev = energies[i - 1] if i else e
+        nxt = energies[i + 1] if i + 1 < n else e
+        rising = e > prev * 1.06 or (i and e - prev >= 0.06)
         if i == 0:
             sec["label"] = "intro"
         elif i == n - 1:
             sec["label"] = "outro"
-        elif max_e > 0 and e >= 0.85 * max_e:
-            prev = energies[i - 1] if i else e
-            sec["label"] = "drop" if e > prev * 1.15 else "chorus"
-        elif i + 1 < n and energies[i + 1] >= 0.85 * max_e and e < energies[i + 1]:
+        elif max_e > 0 and e >= 0.75 * max_e:
+            jumped = e > prev * 1.12 or (i and sections[i - 1].get("label") == "buildup")
+            sec["label"] = "drop" if jumped else "peak"
+        elif rising and i + 1 < n and nxt >= max(e, 0.70 * max_e):
             sec["label"] = "buildup"
+        elif max_e > 0 and e <= 0.50 * max_e and i and sections[i - 1].get("label") in peak_labels:
+            sec["label"] = "breakdown"
         elif max_e > 0 and e <= 0.45 * max_e:
             sec["label"] = "bridge"
         else:
             sec["label"] = "verse"
     return sections
+
+
+def pad_curve(vals: list[float], n: int) -> list[float]:
+    out = [float(x) for x in vals]
+    if n <= 0:
+        return []
+    if not out:
+        return [0.0] * n
+    if len(out) < n:
+        out.extend([out[-1]] * (n - len(out)))
+    return out[:n]
+
+
+def norm01(xs: list[float]) -> list[float]:
+    if not xs:
+        return []
+    lo = min(xs)
+    hi = max(xs)
+    span = hi - lo
+    if span < 1e-12:
+        return [0.0] * len(xs)
+    return [round((x - lo) / span, 4) for x in xs]
+
+
+def resample_curve(xs: list[float], n: int) -> list[float]:
+    if n <= 0:
+        return []
+    if not xs:
+        return [0.0] * n
+    if len(xs) == n:
+        return [float(x) for x in xs]
+    if len(xs) == 1:
+        return [float(xs[0])] * n
+    out: list[float] = []
+    last = len(xs) - 1
+    for i in range(n):
+        src = i * last / max(n - 1, 1)
+        j = int(src)
+        frac = src - j
+        a = float(xs[j])
+        b = float(xs[min(j + 1, last)])
+        out.append(a * (1.0 - frac) + b * frac)
+    return out
+
+
+def onset_density_hz(onsets: list[float], n: int, hz: float = ENERGY_HZ, window_s: float = 1.0) -> list[float]:
+    counts: list[float] = []
+    for i in range(n):
+        t = i / float(hz)
+        counts.append(float(sum(1 for onset in onsets if t - window_s <= float(onset) < t + 1e-9)))
+    return counts
+
+
+def section_curve_mean(curve: list[float], hz: float, t0: float, start: float, end: float) -> float:
+    if not curve or hz <= 0:
+        return 0.0
+    i0 = max(0, int((start - t0) * hz))
+    i1 = max(i0 + 1, int(math.ceil((end - t0) * hz)))
+    sl = curve[i0:min(len(curve), i1)]
+    return mean(sl) if sl else 0.0
+
+
+def detect_audio_gaps(
+    rms: list[float],
+    hz: float = ENERGY_HZ,
+    t0: float = 0.0,
+    min_dur: float = 0.15,
+) -> list[dict[str, Any]]:
+    if not rms or hz <= 0:
+        return []
+    peak = max(rms) if rms else 0.0
+    gate = max(0.008, 0.06 * peak)
+    gaps: list[dict[str, Any]] = []
+    i = 0
+    n = len(rms)
+    while i < n:
+        if rms[i] > gate:
+            i += 1
+            continue
+        j = i
+        while j < n and rms[j] <= gate:
+            j += 1
+        dur = (j - i) / hz
+        if dur >= min_dur:
+            gaps.append(
+                {
+                    "start_s": round(t0 + i / hz, 3),
+                    "end_s": round(t0 + j / hz, 3),
+                    "duration_s": round(dur, 3),
+                }
+            )
+        i = max(i + 1, j)
+    return gaps
+
+
+def all_stems_rms(energy: dict[str, Any], n: int) -> list[float]:
+    names = [name for name in energy.keys() if name not in {"hz", "t0"}]
+    curves = [pad_curve([float(x) for x in (energy.get(name) or [])], n) for name in names]
+    if not curves:
+        return [0.0] * n
+    return [round(sum(curve[i] for curve in curves), 4) for i in range(n)]
+
+
+def drums_bass_rms_curve(amap: dict[str, Any], n: int, fallback: list[float]) -> list[float]:
+    stems = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None
+    if stems and (stems.get("drums") or stems.get("bass")):
+        drums = pad_curve([float(x) for x in (stems.get("drums") or [])], n)
+        bass = pad_curve([float(x) for x in (stems.get("bass") or [])], n)
+        return [round(math.sqrt(drums[i] * drums[i] + bass[i] * bass[i]), 4) for i in range(n)]
+    hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
+    perc = hpss.get("perc_rms") if hpss else None
+    if isinstance(perc, list) and perc:
+        return pad_curve([float(x) for x in perc], n)
+    return pad_curve(fallback, n)
+
+
+def flux_curve_for_audio(y: Any, sr: int, n: int) -> list[float]:
+    librosa = need("librosa")
+    hop_e = max(1, int(round(sr / ENERGY_HZ)))
+    flux = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop_e)
+    return [round(float(x), 4) for x in pad_curve(flux.tolist(), n)]
+
+
+def perc_rms_curve(y: Any, sr: int, n: int) -> list[float]:
+    librosa = need("librosa")
+    _harm, y_perc = librosa.effects.hpss(y)
+    hop_e = max(1, int(round(sr / ENERGY_HZ)))
+    rms_e = librosa.feature.rms(y=y_perc, hop_length=hop_e, frame_length=hop_e * 2)[0]
+    return [round(float(x), 4) for x in pad_curve(rms_e.tolist(), n)]
+
+
+def first_drop_time(sections: list[dict[str, Any]]) -> float | None:
+    for label in ("drop", "peak", "chorus"):
+        for sec in sections:
+            if sec.get("label") == label:
+                return float(sec["start"])
+    return None
+
+
+def window_mean_curve(curve: list[float], hz: float, t0: float, start: float, end: float) -> float:
+    return section_curve_mean(curve, hz, t0, start, end)
+
+
+def nearest_time(times: list[float], t: float, max_dt: float) -> float | None:
+    best = None
+    best_d = max_dt
+    for x in times:
+        d = abs(float(x) - t)
+        if d <= best_d:
+            best = float(x)
+            best_d = d
+    return best
+
+
+def detect_drop_downbeats(amap: dict[str, Any]) -> list[dict[str, Any]]:
+    curve = amap.get("energy_curve") if isinstance(amap.get("energy_curve"), dict) else {}
+    hz = float(curve.get("hz") or ENERGY_HZ)
+    t0 = float(curve.get("t0") or 0.0)
+    drums_bass = [float(x) for x in (curve.get("drums_bass_rms") or curve.get("rms") or [])]
+    combined = [float(x) for x in (curve.get("combined") or [])]
+    if not drums_bass or hz <= 0:
+        return []
+    stems = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None
+    bass = [float(x) for x in ((stems or {}).get("bass") or [])]
+    drum_onsets = [float(t) for t in (amap.get("drum_onsets") or [])]
+    if not drum_onsets:
+        hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
+        drum_onsets = [float(t) for t in ((hpss or {}).get("perc_onsets") or amap.get("onsets") or [])]
+    bass_onsets = [float(t) for t in (amap.get("bass_onsets") or [])]
+    peak = max(drums_bass) if drums_bass else 0.0
+    if peak <= 0.01:
+        return []
+    sections = list(amap.get("sections") or [])
+    windows: list[tuple[float, float]] = []
+    for i, sec in enumerate(sections):
+        label = str(sec.get("label") or "")
+        prev = str(sections[i - 1].get("label") or "") if i else ""
+        if label in {"drop", "peak", "chorus"} or prev == "buildup":
+            start = float(sec["start"]) - (1.0 if prev == "buildup" else 0.35)
+            end = min(float(sec["end"]), float(sec["start"]) + 2.5)
+            windows.append((max(0.0, start), end))
+    if not windows:
+        duration = float((amap.get("source") or {}).get("duration_s") or (len(drums_bass) / hz))
+        windows.append((0.0, duration))
+    hits: list[dict[str, Any]] = []
+    for start, end in windows:
+        candidates = [t for t in drum_onsets if start <= t <= end]
+        chosen = None
+        for t in candidates:
+            before = window_mean_curve(drums_bass, hz, t0, t - 0.8, t - 0.05)
+            after = window_mean_curve(drums_bass, hz, t0, t, t + 0.35)
+            kick_ok = after >= max(0.04, 0.45 * peak) and after >= before * 1.22
+            bass_jump = True
+            if bass:
+                bass_before = window_mean_curve(bass, hz, t0, t - 0.8, t - 0.05)
+                bass_after = window_mean_curve(bass, hz, t0, t, t + 0.35)
+                bass_jump = bass_after >= max(bass_before * 1.18, bass_before + 0.02)
+            rise_ok = True
+            if combined:
+                rise_ok = window_mean_curve(combined, hz, t0, t - 2.0, t - 0.1) <= (
+                    window_mean_curve(combined, hz, t0, t, t + 0.6) + 0.02
+                )
+            bass_near = (not bass_onsets) or nearest_time(bass_onsets, t, 0.12) is not None
+            if kick_ok and bass_jump and rise_ok and bass_near:
+                chosen = t
+                break
+        if chosen is None:
+            continue
+        if any(abs(chosen - float(item["t"])) < 1.0 for item in hits):
+            continue
+        hits.append(
+            {
+                "t": round(chosen, 3),
+                "kind": "drop_downbeat",
+                "source": "stems" if stems else "mix",
+            }
+        )
+    return hits
+
+
+def finalize_energy(
+    amap: dict[str, Any],
+    y: Any,
+    sr: int,
+    lock_sections: bool = False,
+) -> None:
+    curve = amap.setdefault("energy_curve", {"hz": ENERGY_HZ, "t0": 0.0, "rms": []})
+    rms = [float(x) for x in (curve.get("rms") or [])]
+    n = len(rms)
+    hz = float(curve.get("hz") or ENERGY_HZ)
+    t0 = float(curve.get("t0") or 0.0)
+    if n <= 0:
+        amap["audio_gaps"] = []
+        return
+    hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
+    if hpss is not None and not hpss.get("perc_rms"):
+        hpss["perc_rms"] = perc_rms_curve(y, sr, n)
+    drums_bass = drums_bass_rms_curve(amap, n, rms)
+    flux = flux_curve_for_audio(y, sr, n)
+    onsets: list[float] = []
+    stems_onsets = amap.get("stem_onsets") if isinstance(amap.get("stem_onsets"), dict) else None
+    if stems_onsets:
+        for name in ("drums", "bass"):
+            onsets.extend(float(t) for t in (stems_onsets.get(name) or []))
+    if not onsets:
+        onsets = [float(t) for t in (amap.get("onsets") or [])]
+        if hpss:
+            onsets.extend(float(t) for t in (hpss.get("perc_onsets") or []))
+    density = onset_density_hz(onsets, n, hz=hz)
+    combined = [
+        round(0.50 * a + 0.25 * b + 0.25 * c, 4)
+        for a, b, c in zip(norm01(drums_bass), norm01(density), norm01(flux))
+    ]
+    curve["drums_bass_rms"] = [round(float(x), 4) for x in drums_bass]
+    curve["onset_density"] = [round(float(x), 4) for x in density]
+    curve["flux"] = flux
+    curve["combined"] = combined
+    stems = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None
+    if stems:
+        gap_rms = all_stems_rms(stems, n)
+        curve["all_stems_rms"] = gap_rms
+    else:
+        gap_rms = rms
+    amap["audio_gaps"] = detect_audio_gaps(gap_rms, hz=hz, t0=t0)
+    sections = list(amap.get("sections") or [])
+    if sections and not lock_sections:
+        for sec in sections:
+            sec["energy"] = round(
+                section_curve_mean(combined, hz, t0, float(sec["start"]), float(sec["end"])),
+                4,
+            )
+            sec["label"] = ""
+        amap["sections"] = label_sections(sections)
+    drop_hits = detect_drop_downbeats(amap)
+    amap["drop_downbeats"] = drop_hits
+    drop_time = float(drop_hits[0]["t"]) if drop_hits else first_drop_time(amap.get("sections") or [])
+    amap.setdefault("analysis", {})["drop_time"] = drop_time
 
 
 def apply_overrides(amap: dict[str, Any], path: str) -> None:
@@ -249,6 +532,8 @@ def rebuild_cues(amap: dict[str, Any]) -> None:
         cues.append({"t": round(float(sec["start"]), 3), "kind": "section", "label": sec.get("label") or "section"})
     for t in amap.get("downbeats") or []:
         cues.append({"t": round(float(t), 3), "kind": "downbeat", "label": "downbeat"})
+    for item in amap.get("drop_downbeats") or []:
+        cues.append({"t": round(float(item["t"]), 3), "kind": "drop_downbeat", "label": "drop_downbeat"})
     cues.sort(key=lambda c: (c["t"], 0 if c["kind"] == "section" else 1))
     amap["cue_points"] = cues
 
@@ -313,6 +598,10 @@ def plot_maps(
         for t in amap.get("downbeats") or []:
             if t0 <= t <= t1:
                 ax.axvline(t, color="#b45309", linewidth=0.9)
+        for item in amap.get("drop_downbeats") or []:
+            t = float(item["t"] if isinstance(item, dict) else item)
+            if t0 <= t <= t1:
+                ax.axvline(t, color="#be123c", linewidth=1.2)
         for sec in amap.get("sections") or []:
             s, e = float(sec["start"]), float(sec["end"])
             if e < t0 or s > t1:
@@ -325,35 +614,67 @@ def plot_maps(
         ax.set_xlabel("s")
 
     stems_energy = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None
-    if stems_energy:
-        fig, (ax, ax_stems) = plt.subplots(
-            2, 1, figsize=(12, 5.4), dpi=110, sharex=True, gridspec_kw={"height_ratios": [2.0, 1.15]}
+    energy_curve = amap.get("energy_curve") if isinstance(amap.get("energy_curve"), dict) else {}
+    combined = energy_curve.get("combined") if isinstance(energy_curve.get("combined"), list) else None
+    extra_rows = int(bool(combined)) + int(bool(stems_energy))
+    if extra_rows:
+        ratios = [2.0] + ([1.0] if combined else []) + ([1.15] if stems_energy else [])
+        fig, axes = plt.subplots(
+            1 + extra_rows,
+            1,
+            figsize=(12, 3.2 + 1.5 * extra_rows),
+            dpi=110,
+            sharex=True,
+            gridspec_kw={"height_ratios": ratios},
         )
+        ax = axes[0]
         draw(ax, 0, duration, "overview")
-        hz = float(stems_energy.get("hz") or ENERGY_HZ)
-        t0 = float(stems_energy.get("t0") or 0.0)
-        colors = {
-            "drums": "#b45309",
-            "bass": "#1d4ed8",
-            "vocals": "#be185d",
-            "other": "#0f766e",
-            "fx": "#7c3aed",
-            "hits": "#be123c",
-            "synth": "#0369a1",
-            "inst": "#3f6212",
-        }
-        stem_names = [name for name in stems_energy.keys() if name not in {"hz", "t0"}]
-        for name in stem_names:
-            curve = stems_energy.get(name) or []
-            if not curve:
-                continue
-            ts = [t0 + i / hz for i in range(len(curve))]
-            ax_stems.plot(ts, curve, color=colors.get(name, "#334155"), linewidth=0.9, label=name)
-        ax_stems.set_xlim(0, duration)
-        ax_stems.set_ylabel("rms")
-        ax_stems.set_xlabel("s")
-        ax_stems.legend(loc="upper right", fontsize=7, ncol=min(4, max(1, len(stem_names))), frameon=False)
-        ax_stems.set_title("stems", fontsize=9)
+        row = 1
+        if combined:
+            ax_e = axes[row]
+            row += 1
+            hz = float(energy_curve.get("hz") or ENERGY_HZ)
+            t0 = float(energy_curve.get("t0") or 0.0)
+            ts = [t0 + i / hz for i in range(len(combined))]
+            ax_e.plot(ts, combined, color="#0f766e", linewidth=1.0, label="combined")
+            drums_bass = energy_curve.get("drums_bass_rms") or []
+            if drums_bass:
+                ax_e.plot(ts[: len(drums_bass)], drums_bass, color="#1d4ed8", linewidth=0.7, alpha=0.8, label="drums+bass")
+            for gap in amap.get("audio_gaps") or []:
+                ax_e.axvspan(float(gap["start_s"]), float(gap["end_s"]), color="#94a3b8", alpha=0.25)
+            ax_e.set_xlim(0, duration)
+            ax_e.set_ylim(-0.05, 1.05)
+            ax_e.set_ylabel("energy")
+            ax_e.legend(loc="upper right", fontsize=7, frameon=False)
+            ax_e.set_title("combined energy", fontsize=9)
+        if stems_energy:
+            ax_stems = axes[row]
+            hz = float(stems_energy.get("hz") or ENERGY_HZ)
+            t0 = float(stems_energy.get("t0") or 0.0)
+            colors = {
+                "drums": "#b45309",
+                "bass": "#1d4ed8",
+                "vocals": "#be185d",
+                "other": "#0f766e",
+                "fx": "#7c3aed",
+                "hits": "#be123c",
+                "synth": "#0369a1",
+                "inst": "#3f6212",
+            }
+            stem_names = [name for name in stems_energy.keys() if name not in {"hz", "t0"}]
+            for name in stem_names:
+                curve = stems_energy.get(name) or []
+                if not curve:
+                    continue
+                ts = [t0 + i / hz for i in range(len(curve))]
+                ax_stems.plot(ts, curve, color=colors.get(name, "#334155"), linewidth=0.9, label=name)
+            ax_stems.set_xlim(0, duration)
+            ax_stems.set_ylabel("rms")
+            ax_stems.set_xlabel("s")
+            ax_stems.legend(loc="upper right", fontsize=7, ncol=min(4, max(1, len(stem_names))), frameon=False)
+            ax_stems.set_title("stems", fontsize=9)
+        else:
+            axes[-1].set_xlabel("s")
     else:
         fig, ax = plt.subplots(figsize=(12, 3.2), dpi=110)
         draw(ax, 0, duration, "overview")
@@ -370,7 +691,7 @@ def plot_maps(
     }
     if drop_time is None:
         for sec in amap.get("sections") or []:
-            if sec.get("label") in ("drop", "chorus"):
+            if sec.get("label") in ("drop", "peak", "chorus"):
                 drop_time = float(sec["start"])
                 break
     if drop_time is not None:
@@ -475,7 +796,7 @@ def analyze_tier1(y: Any, sr: int, time_signature: str) -> dict[str, Any]:
     }
     drop_time = None
     for sec in sections:
-        if sec["label"] in ("drop", "chorus"):
+        if sec["label"] in ("drop", "peak", "chorus"):
             drop_time = sec["start"]
             break
     return {
@@ -491,6 +812,17 @@ def analyze_tier1(y: Any, sr: int, time_signature: str) -> dict[str, Any]:
             "weaker_than_stems": True,
             "perc_onsets": round_list(perc_onsets),
             "harm_onsets": round_list(harm_onsets),
+            "perc_rms": [
+                round(float(x), 4)
+                for x in pad_curve(
+                    librosa.feature.rms(
+                        y=y_perc,
+                        hop_length=max(1, int(round(sr / ENERGY_HZ))),
+                        frame_length=max(2, int(round(sr / ENERGY_HZ)) * 2),
+                    )[0].tolist(),
+                    len(rms_e),
+                )
+            ],
         },
     }
 
@@ -919,6 +1251,13 @@ def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     labels = [s.get("label") for s in (amap.get("sections") or [])]
     if labels:
         print("sections: " + ", ".join(str(x) for x in labels))
+    gaps = amap.get("audio_gaps") or []
+    if gaps:
+        print(f"audio_gaps: {len(gaps)}")
+    drops = amap.get("drop_downbeats") or []
+    if drops:
+        times = ", ".join(str(item.get("t") if isinstance(item, dict) else item) for item in drops)
+        print("drop_downbeats: " + times)
     if plots:
         print("plots: " + ", ".join(plots))
     print("check: half/double-time, downbeat phase, drift, section bounds; fix with --overrides")
@@ -973,9 +1312,15 @@ def main() -> None:
             "lyrics_meta": None,
             "lyrics": [],
         }
+        lock_sections = False
         if args.sections:
             import_sections(amap, args.sections)
+            lock_sections = True
         if args.overrides:
+            with open(args.overrides, encoding="utf-8") as ov_f:
+                ov_preview = json.load(ov_f)
+            if isinstance(ov_preview, dict) and "sections" in ov_preview:
+                lock_sections = True
             apply_overrides(amap, args.overrides)
             if amap.get("beats") and not args.overrides:
                 pass
@@ -1000,9 +1345,16 @@ def main() -> None:
                 amap.pop("vocal_onsets", None)
                 amap.pop("bass_onsets", None)
                 amap.pop("melody_onsets", None)
+                amap.pop("drop_downbeats", None)
                 print(f"stems: backend=none skipped=analysis:{e}")
         if amap.get("stems_energy"):
             amap.pop("hpss", None)
+        finalize_energy(amap, y, sr, lock_sections=lock_sections)
+        if args.overrides:
+            with open(args.overrides, encoding="utf-8") as ov_f:
+                ov_drop = json.load(ov_f)
+            if isinstance(ov_drop, dict) and "drop_time" in ov_drop:
+                amap.setdefault("analysis", {})["drop_time"] = ov_drop["drop_time"]
         rebuild_cues(amap)
 
         out_dir = os.path.dirname(os.path.abspath(args.out))
