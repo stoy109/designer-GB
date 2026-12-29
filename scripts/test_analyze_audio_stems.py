@@ -162,6 +162,19 @@ def run_analyze(args: list[str], env: dict[str, str] | None = None) -> subproces
 
 
 class AnalyzeAudioStemsTests(unittest.TestCase):
+    def assert_combined_energy(self, data: dict[str, Any]) -> None:
+        curve = data.get("energy_curve") or {}
+        rms = curve.get("rms") or []
+        self.assertIsInstance(rms, list)
+        self.assertGreater(len(rms), 0)
+        for key in ("combined", "flux", "onset_density", "drums_bass_rms"):
+            series = curve.get(key)
+            self.assertIsInstance(series, list, key)
+            self.assertEqual(len(series), len(rms), key)
+        for value in curve.get("combined") or []:
+            self.assertGreaterEqual(float(value), 0.0)
+            self.assertLessEqual(float(value), 1.0)
+
     def test_help_lists_stems_flags(self) -> None:
         proc = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -181,6 +194,8 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             data = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(data.get("schema_version"), 1)
             self.assertIn("energy_curve", data)
+            self.assert_combined_energy(data)
+            self.assertIsInstance(data.get("audio_gaps"), list)
             self.assertNotIn("stems_meta", data)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
@@ -211,6 +226,8 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
             data = json.loads(out.read_text(encoding="utf-8"))
             self.assertIn("energy_curve", data)
+            self.assert_combined_energy(data)
+            self.assertIsInstance(data.get("audio_gaps"), list)
             self.assertIn("beats", data)
             meta = data.get("stems_meta") or {}
             self.assertEqual(meta.get("backend"), "none")
@@ -269,6 +286,10 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
                 self.assertTrue(Path(stems_map[name]).is_file())
             energy = data.get("stems_energy") or {}
             main = data["energy_curve"]["rms"]
+            self.assert_combined_energy(data)
+            self.assertEqual(len(data["energy_curve"].get("all_stems_rms") or []), len(main))
+            self.assertIsInstance(data.get("audio_gaps"), list)
+            self.assertIsInstance(data.get("drop_downbeats"), list)
             self.assertEqual(energy.get("hz"), 10)
             for name in STEM_NAMES:
                 curve = energy.get(name)
@@ -658,6 +679,154 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             stems_map = ((data.get("stems_meta") or {}).get("stems") or {})
             for name in ("fx", "hits", "synth", "melody"):
                 self.assertIn(name, stems_map)
+
+    def test_audio_gaps_detect_mid_silence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "gap.wav"
+            out = tmp_path / "audio-map.json"
+            plots = tmp_path / "plots"
+            write_gated_tone_wav(
+                wav,
+                seconds=4.0,
+                freq=220.0,
+                amp=0.4,
+                silent_ranges=((1.5, 2.6),),
+            )
+            proc = run_analyze([str(wav), "--out", str(out), "--plots", str(plots)])
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assert_combined_energy(data)
+            gaps = data.get("audio_gaps") or []
+            self.assertGreaterEqual(len(gaps), 1)
+            match = None
+            for item in gaps:
+                if float(item["start_s"]) <= 1.7 and float(item["end_s"]) >= 2.4:
+                    match = item
+            self.assertIsNotNone(match)
+            self.assertGreaterEqual(float(match["duration_s"]), 0.6)
+            self.assertLess(float(match["duration_s"]), 1.4)
+            self.assertTrue((plots / "overview.png").is_file())
+
+    def test_combined_energy_rises_into_drop(self) -> None:
+        seconds = 16.0
+        sr = 22050
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "form.wav"
+            out = tmp_path / "audio-map.json"
+            plots = tmp_path / "plots"
+            n = int(seconds * sr)
+            frames = bytearray()
+            for i in range(n):
+                t = i / sr
+                if t < 4.0:
+                    amp, freq = 0.06, 110.0
+                    click = 0.0
+                elif t < 8.0:
+                    amp = 0.08 + 0.22 * ((t - 4.0) / 4.0)
+                    freq = 110.0
+                    click = 0.35 if (t % 0.5) < 0.02 else 0.0
+                elif t < 12.0:
+                    amp, freq = 0.55, 55.0
+                    click = 0.9 if (t % 0.25) < 0.018 else 0.0
+                else:
+                    amp, freq = 0.08, 110.0
+                    click = 0.0
+                sample = amp * math.sin(2 * math.pi * freq * i / sr) + click
+                frames += struct.pack("<h", int(max(-1.0, min(1.0, sample)) * 32767))
+            with wave.open(str(wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(bytes(frames))
+            proc = run_analyze([str(wav), "--out", str(out), "--plots", str(plots)])
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assert_combined_energy(data)
+            combined = data["energy_curve"]["combined"]
+            hz = float(data["energy_curve"]["hz"])
+
+            def window_mean(t0: float, t1: float) -> float:
+                i0 = max(0, int(t0 * hz))
+                i1 = min(len(combined), max(i0 + 1, int(t1 * hz)))
+                sl = [float(x) for x in combined[i0:i1]]
+                return sum(sl) / len(sl)
+
+            intro = window_mean(0.4, 3.6)
+            buildup = window_mean(4.4, 7.6)
+            drop = window_mean(8.4, 11.6)
+            self.assertGreater(buildup, intro)
+            self.assertGreater(drop, buildup)
+            labels = [str(sec.get("label") or "") for sec in (data.get("sections") or [])]
+            self.assertTrue(labels)
+            self.assertEqual(labels[0], "intro")
+            self.assertTrue((plots / "overview.png").is_file())
+
+    def test_drop_downbeat_locks_to_kick_and_bass_jump(self) -> None:
+        seconds = 12.0
+        drop_t = 8.0
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "drop.wav"
+            out = tmp_path / "audio-map.json"
+            plots = tmp_path / "plots"
+            stems_dir = tmp_path / "stems"
+            stems_dir.mkdir()
+            write_gated_tone_wav(wav, seconds=seconds, freq=70.0, amp=0.12, silent_ranges=())
+            write_click_wav(
+                stems_dir / "drums.wav",
+                seconds=seconds,
+                clicks=(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.5, drop_t, 8.5, 9.0, 9.5, 10.0, 10.5, 11.0),
+            )
+            sr = 22050
+            n = int(seconds * sr)
+            frames = bytearray()
+            for i in range(n):
+                t = i / sr
+                amp = 0.08 if t < drop_t else 0.55
+                sample = amp * math.sin(2 * math.pi * 55.0 * i / sr)
+                frames += struct.pack("<h", int(max(-1.0, min(1.0, sample)) * 32767))
+            with wave.open(str(stems_dir / "bass.wav"), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(bytes(frames))
+            write_tone_wav(stems_dir / "vocals.wav", seconds=seconds, freq=440.0, amp=0.05)
+            write_tone_wav(stems_dir / "other.wav", seconds=seconds, freq=330.0, amp=0.08)
+            # louder mix after the drop so combined energy rises
+            mix = bytearray()
+            for i in range(n):
+                t = i / sr
+                amp = 0.10 if t < drop_t else 0.50
+                click = 0.85 if abs(t - drop_t) < 0.015 else 0.0
+                sample = amp * math.sin(2 * math.pi * 70.0 * i / sr) + click
+                mix += struct.pack("<h", int(max(-1.0, min(1.0, sample)) * 32767))
+            with wave.open(str(wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(bytes(mix))
+            proc = run_analyze(
+                [
+                    str(wav),
+                    "--out",
+                    str(out),
+                    "--plots",
+                    str(plots),
+                    "--stems",
+                    "--stems-dir",
+                    str(stems_dir),
+                ]
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            hits = data.get("drop_downbeats") or []
+            self.assertGreaterEqual(len(hits), 1)
+            t = float(hits[0]["t"] if isinstance(hits[0], dict) else hits[0])
+            self.assertLess(abs(t - drop_t), 0.12)
+            self.assertGreater(t, 7.7)
+            self.assertAlmostEqual(float((data.get("analysis") or {}).get("drop_time")), t, places=3)
 
 
 def parse_args() -> argparse.Namespace:
