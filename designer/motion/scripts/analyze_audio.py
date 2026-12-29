@@ -19,8 +19,9 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import stems as stems_mod  # noqa: E402
+import kinetic  # noqa: E402
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 ENERGY_HZ = 10
 GAP_HZ = 50
 GAP_MIN_DUR = 0.12
@@ -49,11 +50,17 @@ def need(module: str, pip_name: str | None = None) -> Any:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Tier 1 (librosa) / optional Tier 2 (beat-this) audio analysis."
+        description="Default Beat This! beats with librosa fallback; --tier 1 forces librosa."
     )
     p.add_argument("audio", help="input audio file")
     p.add_argument("--out", default="audio-map.json", help="output audio-map.json path")
-    p.add_argument("--tier", type=int, choices=(1, 2), default=1, help="1=librosa, 2=beat-this + librosa features")
+    p.add_argument(
+        "--tier",
+        type=int,
+        choices=(0, 1, 2),
+        default=0,
+        help="0=Beat This! if installed else librosa (default), 1=librosa, 2=require Beat This!",
+    )
     p.add_argument("--checkpoint", default="final0", help="beat-this checkpoint (final0 or small0)")
     p.add_argument("--plots", default="", help="directory for overview/detail PNGs")
     p.add_argument("--click", default="", help="optional click-track WAV path")
@@ -504,16 +511,21 @@ def detect_untranscribed_vocals(
     vocal_onsets: list[float],
     lyrics: list[dict[str, Any]],
     pad: float = VOCAL_COVER_PAD_S,
+    rms: list[float] | None = None,
+    hz: float = ENERGY_HZ,
 ) -> list[dict[str, Any]]:
     if not lyrics:
         return []
+    gated = kinetic.gate_vocal_onsets(vocal_onsets, list(rms or []), hz) if rms else [
+        {"t": round(float(t), 3), "stem": "vocals"} for t in vocal_onsets
+    ]
     spans = lyric_cover_spans(lyrics, pad=pad)
     events: list[dict[str, Any]] = []
-    for t in vocal_onsets:
-        tt = float(t)
+    for item in gated:
+        tt = float(item["t"])
         if onset_covered(tt, spans):
             continue
-        events.append({"t": round(tt, 3), "stem": "vocals"})
+        events.append(item)
     return events
 
 
@@ -601,14 +613,53 @@ def drum_onset_source(amap: dict[str, Any]) -> list[float]:
 def refresh_kinetic_events(amap: dict[str, Any]) -> None:
     lyrics = amap.get("lyrics") if isinstance(amap.get("lyrics"), list) else []
     vocals = [float(t) for t in (amap.get("vocal_onsets") or [])]
-    amap["untranscribed_vocals"] = detect_untranscribed_vocals(vocals, lyrics) if lyrics else []
+    energy = amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else {}
+    rms = [float(x) for x in (energy.get("vocals") or [])]
+    hz = float(energy.get("hz") or ENERGY_HZ)
+    amap["untranscribed_vocals"] = detect_untranscribed_vocals(vocals, lyrics, rms=rms or None, hz=hz) if lyrics else []
+    amap["events"] = kinetic.build_events(amap)
     amap["event_table"] = build_event_table(amap)
+
+
+def classify_drums(amap: dict[str, Any], y: Any, sr: int) -> None:
+    meta = amap.get("stems_meta") if isinstance(amap.get("stems_meta"), dict) else {}
+    paths = meta.get("stems") if isinstance(meta.get("stems"), dict) else {}
+    drum_path = paths.get("drums") if paths else None
+    source = "band-split"
+    hits: list[dict[str, Any]] | None = None
+    wav_for_adtof = drum_path if drum_path and os.path.isfile(str(drum_path)) else None
+    if wav_for_adtof:
+        hits = kinetic.transcribe_adtof(str(wav_for_adtof))
+        if hits:
+            source = "adtof"
+            amap.setdefault("analysis", {})["adtof_license"] = "non-commercial"
+    if not hits:
+        onsets = drum_onset_source(amap)
+        audio = y
+        if wav_for_adtof:
+            try:
+                audio = load_mono_at_sr(str(wav_for_adtof), sr)
+            except SystemExit:
+                audio = y
+        hits = kinetic.classify_band_onsets(audio, sr, onsets)
+        source = "band-split"
+        amap.setdefault("analysis", {})["drum_class_fallback"] = True
+    amap["drum_hits"] = hits
+    amap.setdefault("analysis", {})["drum_hits_source"] = source
 
 
 def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
     sections = list(amap.get("sections") or [])
     drum_onsets = drum_onset_source(amap)
-    amap["drum_bursts"] = detect_drum_bursts(drum_onsets, sections)
+    classify_drums(amap, y, sr)
+    fills = kinetic.detect_fills(
+        list(amap.get("drum_hits") or []),
+        [float(t) for t in (amap.get("beats") or [])],
+        [float(t) for t in (amap.get("downbeats") or [])],
+        sections,
+    )
+    amap["fills"] = fills
+    amap["drum_bursts"] = fills
     mix_rms = rms_series(y, sr, GAP_HZ)
     next_candidates = [float(t) for t in (amap.get("onsets") or [])]
     next_candidates.extend(drum_onsets)
@@ -632,6 +683,13 @@ def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
         amap["gaps"] = intersect_gaps(mix_gaps, stem_gaps)
     else:
         amap["gaps"] = mix_gaps
+    amap["gaps"] = kinetic.tag_gap_fill_sequence(
+        list(amap.get("gaps") or []),
+        list(amap.get("fills") or []),
+        [float(t) for t in (amap.get("beats") or [])],
+    )
+    other_onsets = [float(t) for t in (amap.get("other_onsets") or [])]
+    amap["trills"] = kinetic.detect_trills(other_onsets) if other_onsets else []
     refresh_kinetic_events(amap)
 
 
@@ -807,9 +865,11 @@ def finalize_energy(
     if n <= 0:
         amap["audio_gaps"] = []
         amap["drum_bursts"] = []
+        amap["fills"] = []
         amap["gaps"] = []
         amap["untranscribed_vocals"] = []
         amap["event_table"] = []
+        amap["events"] = []
         return
     hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
     if hpss is not None and not hpss.get("perc_rms"):
@@ -854,6 +914,49 @@ def finalize_energy(
     amap["drop_downbeats"] = drop_hits
     drop_time = float(drop_hits[0]["t"]) if drop_hits else first_drop_time(amap.get("sections") or [])
     amap.setdefault("analysis", {})["drop_time"] = drop_time
+    duration = float((amap.get("source") or {}).get("duration_s") or 0.0)
+    if sections and not lock_sections:
+        energy_bounds = [float(sec["start"]) for sec in sections[1:]]
+        extra = kinetic.stem_state_bounds(
+            amap.get("stems_energy") if isinstance(amap.get("stems_energy"), dict) else None,
+            [float(t) for t in (amap.get("downbeats") or [])],
+            duration,
+        )
+        imported = []
+        if amap.get("analysis", {}).get("imported_section_bounds"):
+            imported = [float(x) for x in amap["analysis"]["imported_section_bounds"]]
+        bounds = kinetic.union_section_bounds(
+            duration,
+            [float(t) for t in (amap.get("downbeats") or [])],
+            energy_bounds,
+            extra + imported,
+        )
+        rebuilt = []
+        for a, b in zip(bounds, bounds[1:]):
+            rebuilt.append(
+                {
+                    "start": round(a, 3),
+                    "end": round(b, 3),
+                    "label": "",
+                    "energy": round(section_curve_mean(combined, hz, t0, a, b), 4),
+                    "source": "union",
+                }
+            )
+        amap["sections"] = label_sections(rebuilt)
+        sections = list(amap.get("sections") or [])
+    amap["buildups"] = kinetic.detect_buildups(
+        combined,
+        hz,
+        [float(t) for t in (amap.get("downbeats") or [])],
+        drop_hits,
+    )
+    amap["drops"] = [
+        {
+            "t": float(item["t"] if isinstance(item, dict) else item),
+            "build_start": (amap["buildups"][0]["start"] if amap.get("buildups") else None),
+        }
+        for item in drop_hits
+    ]
     attach_kinetic_events(amap, y, sr)
 
 
@@ -1607,9 +1710,12 @@ def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     gaps = amap.get("audio_gaps") or []
     if gaps:
         print(f"audio_gaps: {len(gaps)}")
-    bursts = amap.get("drum_bursts") or []
+    bursts = amap.get("fills") or amap.get("drum_bursts") or []
     if bursts:
-        print(f"drum_bursts: {len(bursts)}")
+        print(f"fills: {len(bursts)}")
+    events = amap.get("events") or []
+    if events:
+        print(f"events: {len(events)}")
     sharp = amap.get("gaps") or []
     if sharp:
         print(f"gaps: {len(sharp)}")
@@ -1643,13 +1749,27 @@ def main() -> None:
         downbeats = tier1["downbeats"]
         bpm = tier1["bpm"]
         engine = tier1["engine"]
-        if args.tier == 2:
-            t2_beats, t2_downs = analyze_tier2(wav_path, args.checkpoint)
+        downbeat_confidence = "low"
+        beat_source = "librosa"
+        want_bt = args.tier in (0, 2)
+        if want_bt:
+            try:
+                t2_beats, t2_downs = analyze_tier2(wav_path, args.checkpoint)
+            except SystemExit:
+                if args.tier == 2:
+                    raise
+                t2_beats, t2_downs = [], []
+            except Exception:
+                if args.tier == 2:
+                    raise
+                t2_beats, t2_downs = [], []
             if t2_beats:
                 beats = round_list(t2_beats)
                 downbeats = round_list(t2_downs) if t2_downs else downbeats
                 bpm = bpm_from_beats(beats) or bpm
                 engine = f"beat-this:{args.checkpoint}+{tier1['engine']}"
+                downbeat_confidence = "high"
+                beat_source = "beat-this"
 
         amap: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -1664,7 +1784,10 @@ def main() -> None:
                 "engine": engine,
                 "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "drop_time": tier1.get("drop_time"),
+                "beat_source": beat_source,
+                "downbeat_confidence": downbeat_confidence,
             },
+            "bars": [],
             "bpm": bpm,
             "time_signature": args.time_signature,
             "beats": beats,
@@ -1680,7 +1803,9 @@ def main() -> None:
         lock_sections = False
         if args.sections:
             import_sections(amap, args.sections)
-            lock_sections = True
+            imported_bounds = [float(sec.get("start") or 0.0) for sec in (amap.get("sections") or [])]
+            amap.setdefault("analysis", {})["imported_section_bounds"] = imported_bounds
+            lock_sections = False
         if args.overrides:
             with open(args.overrides, encoding="utf-8") as ov_f:
                 ov_preview = json.load(ov_f)
@@ -1720,6 +1845,11 @@ def main() -> None:
                 ov_drop = json.load(ov_f)
             if isinstance(ov_drop, dict) and "drop_time" in ov_drop:
                 amap.setdefault("analysis", {})["drop_time"] = ov_drop["drop_time"]
+        downs = [float(t) for t in (amap.get("downbeats") or [])]
+        amap["bars"] = [
+            {"start": round(downs[i], 3), "end": round(downs[i + 1], 3)}
+            for i in range(len(downs) - 1)
+        ]
         rebuild_cues(amap)
 
         out_dir = os.path.dirname(os.path.abspath(args.out))

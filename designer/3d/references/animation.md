@@ -26,14 +26,15 @@ Sticky HTML chapters still follow [../../web/references/spatial.md](../../web/re
 
 ## Audio map (merged `audio-map.json` schema)
 
-Consume the file produced by `../../motion/scripts/analyze_audio.py`. Do not run a second analysis. Check `schema_version` (currently `1`).
+Consume the file produced by `../../motion/scripts/analyze_audio.py`. Do not run a second analysis. Check `schema_version` (currently `2`). Drive cuts from `events[]`.
 
 Top-level keys written by the merged motion scripts:
 
 - `schema_version`, `source`, `analysis`, `bpm` (nullable), `time_signature`
 - `beats`, `downbeats`, `onsets`: arrays of times in seconds
 - `energy_curve`: `{ "hz": 10, "t0": 0.0, "rms": [ ... ] }` — RMS values are raw; normalize before driving visual parameters
-- Optional `--stems` keys: `stems_meta`, `stems_energy` (10 Hz RMS per `drums` / `bass` / `vocals` / `other`), `drum_onsets`, and when `other.wav` exists `other_onsets` plus `other_centroid` (10 Hz, 0..1). Also `other_pitch` / `vocal_pitch` / `bass_pitch` (`hz`, `midi`, `norm`), `micro_dropouts`, `register_shifts`, `drum_bursts`, `gaps`, `untranscribed_vocals`, and `event_table`
+- `events`: sorted `{t, type, stem, strength, tier}` rows the builder follows
+- Optional `--stems` keys: `stems_meta`, `stems_energy`, `drum_hits`, `fills`, `gaps`, `untranscribed_vocals`
 - `sections`: `{ start, end, label, energy }`
 - `cue_points`: `{ t, kind, label }` — analysis writes section and downbeat cues
 - `lyrics_meta`, `lyrics`: filled by `align_lyrics.py`. Each lyric line has `start`, `end`, `text`, `agent`, `bg`, `translation`, `roman`, `words`. Each word has `start`, `end`, `text`, `bg`, `agent`.
