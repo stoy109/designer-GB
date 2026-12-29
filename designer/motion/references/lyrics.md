@@ -30,11 +30,11 @@ When no timed lyrics exist and the remaining text is plain (user `--plain`, LRCL
 2. Align with **`ctc-forced-aligner`** from GitHub (`https://github.com/MahmoudAshraf97/ctc-forced-aligner`). The PyPI package of that name is a different project. Default MMS model is CC-BY-NC 4.0.
 3. No text at all: `whisperX` (transcription + alignment) in a separate env. `stable-ts` is archived.
 
-Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `audio-map.json` with `--merge-into`. Then export cues with `../scripts/export_cues.py`.
+Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `audio-map.json` with `--merge-into`. That merge refreshes `untranscribed_vocals` and `event_table`. Then export cues with `../scripts/export_cues.py`. TTML syllable spans time the sung line. They do not replace vocal-stem onset detection: a vocal onset outside every syllable span (±60 ms) is an untranscribed chop and still needs a visual hit.
 
 ## On-screen treatment
 
-Lyrics in a music video are kinetic and part of the composition. Drive per-word motion from `words[]` timestamps and `drum_onsets`. Vocal chops or samples in fx/instrument stems are not the sung line; they follow **Cuts beat effects** in [video.md](video.md) even when no lyric is on screen. Static centered karaoke-subtitle mode is not the default: parking every lyric line motionless in the top or bottom center and only swapping word color from white to yellow or an accent is not kinetic typography.
+Lyrics in a music video are kinetic and part of the composition. Drive per-word motion from `words[]` timestamps and `drum_onsets`. Vocal chops or samples in fx/instrument stems, and untranscribed vocal-stem onsets missing from the TTML, are not the sung line; they follow **Cuts beat effects** in [video.md](video.md) even when no lyric is on screen. Do not invent words for an unintelligible chop; use an abstract glyph, waveform slice, mouth/face cut, or scramble text. Static centered karaoke-subtitle mode is not the default: parking every lyric line motionless in the top or bottom center and only swapping word color from white to yellow or an accent is not kinetic typography.
 
 Per-word kinetic motion includes masked baseline slide-up reveals, directional word glides, elastic scale or tracking punch on stressed or hook words, stutter or echo hits on repeated syllables or words (for example "I, I, I..."), and rhythmic word-by-word stacking. Split-word hook punches (for example `SUN` then `SHINE`) render every part before the next lyric line. Sample a frame at each punch timestamp.
 

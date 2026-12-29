@@ -22,6 +22,11 @@ import stems as stems_mod  # noqa: E402
 
 SCHEMA_VERSION = 1
 ENERGY_HZ = 10
+GAP_HZ = 50
+GAP_MIN_DUR = 0.12
+BURST_WINDOW_S = 0.6
+BURST_MIN_HITS = 4
+VOCAL_COVER_PAD_S = 0.06
 HOP = 512
 ANALYSIS_SR = 22050
 
@@ -289,6 +294,347 @@ def section_curve_mean(curve: list[float], hz: float, t0: float, start: float, e
     return mean(sl) if sl else 0.0
 
 
+def rms_series(y: Any, sr: int, hz: float) -> list[float]:
+    librosa = need("librosa")
+    hop = max(1, int(round(sr / float(hz))))
+    rms = librosa.feature.rms(y=y, hop_length=hop, frame_length=max(2, hop * 2))[0]
+    return [float(x) for x in rms.tolist()]
+
+
+def load_mono_at_sr(path: str, sr: int) -> Any:
+    with tempfile.TemporaryDirectory(prefix="motion-event-") as tmp:
+        wav_path = os.path.join(tmp, "stem.wav")
+        ffmpeg_decode(path, wav_path, sr)
+        y, _file_sr = load_wav_mono(wav_path)
+    return y
+
+
+def section_for_time(sections: list[dict[str, Any]], t: float) -> dict[str, Any] | None:
+    for sec in sections or []:
+        start = float(sec.get("start") or 0.0)
+        end = float(sec.get("end") or start)
+        if start - 1e-6 <= t <= end + 1e-6:
+            return sec
+    return None
+
+
+def onset_rate(onsets: list[float], start: float, end: float) -> float:
+    dur = max(end - start, 1e-6)
+    return sum(1 for t in onsets if start <= float(t) < end) / dur
+
+
+def detect_drum_bursts(
+    onsets: list[float],
+    sections: list[dict[str, Any]] | None = None,
+    window_s: float = BURST_WINDOW_S,
+    min_hits: int = BURST_MIN_HITS,
+) -> list[dict[str, Any]]:
+    times = sorted(float(t) for t in onsets)
+    if len(times) < min_hits:
+        return []
+    bursts: list[dict[str, Any]] = []
+    i = 0
+    n = len(times)
+    while i < n:
+        t0 = times[i]
+        window = [t for t in times[i:] if t <= t0 + window_s]
+        if len(window) < min_hits:
+            i += 1
+            continue
+        iois = [b - a for a, b in zip(window, window[1:]) if b > a]
+        med_ioi = median(iois) or 1.0
+        sec = section_for_time(sections or [], t0)
+        if sec:
+            sec_rate = onset_rate(times, float(sec["start"]), float(sec["end"]))
+        else:
+            sec_rate = onset_rate(times, times[0], times[-1] + 1e-3)
+        local_rate = len(window) / float(window_s)
+        tight = med_ioi <= 0.12
+        above = sec_rate > 0.0 and local_rate >= 1.75 * sec_rate
+        if not (tight or above):
+            i += 1
+            continue
+        hits = list(window)
+        last = hits[-1]
+        k = i + len(window)
+        while k < n and times[k] - last <= 0.15:
+            hits.append(times[k])
+            last = times[k]
+            k += 1
+        hits = sorted({round(t, 3) for t in hits})
+        if len(hits) >= min_hits:
+            start_s = hits[0]
+            end_s = hits[-1]
+            if bursts and start_s <= float(bursts[-1]["end_s"]) + 0.08:
+                prev = bursts[-1]
+                merged = sorted({float(t) for t in (prev.get("hits") or [])} | set(hits))
+                prev["hits"] = [round(t, 3) for t in merged]
+                prev["count"] = len(merged)
+                prev["end_s"] = round(merged[-1], 3)
+                prev["duration_s"] = round(float(prev["end_s"]) - float(prev["start_s"]), 3)
+            else:
+                bursts.append(
+                    {
+                        "start_s": round(start_s, 3),
+                        "end_s": round(end_s, 3),
+                        "duration_s": round(end_s - start_s, 3),
+                        "hits": hits,
+                        "count": len(hits),
+                        "stem": "drums",
+                    }
+                )
+        i = max(i + 1, k if k > i else i + 1)
+    return bursts
+
+
+def midpoint_in_section(sections: list[dict[str, Any]], start: float, end: float) -> bool:
+    if not sections:
+        return True
+    mid = 0.5 * (start + end)
+    return section_for_time(sections, mid) is not None
+
+
+def first_onset_after(times: list[float], t: float, slack: float = 0.02) -> float | None:
+    later = [float(x) for x in times if float(x) >= t - slack]
+    return round(min(later), 3) if later else None
+
+
+def detect_sharp_gaps(
+    rms: list[float],
+    hz: float,
+    t0: float = 0.0,
+    sections: list[dict[str, Any]] | None = None,
+    min_dur: float = GAP_MIN_DUR,
+    next_candidates: list[float] | None = None,
+) -> list[dict[str, Any]]:
+    if not rms or hz <= 0:
+        return []
+    peak = max(rms) if rms else 0.0
+    if peak <= 0.008:
+        return []
+    look = max(1, int(round(0.20 * hz)))
+    quiet_gate = max(0.012, 0.10 * peak)
+    gaps: list[dict[str, Any]] = []
+    i = 0
+    n = len(rms)
+    while i < n:
+        prev = rms[max(0, i - look) : i]
+        prev_med = median(prev) if prev else 0.0
+        playing = (prev_med or 0.0) >= max(0.02, 0.18 * peak)
+        dropped = playing and rms[i] <= 0.35 * float(prev_med or 0.0) and rms[i] <= quiet_gate
+        if not dropped:
+            i += 1
+            continue
+        j = i
+        hold_gate = max(quiet_gate, 0.35 * float(prev_med or 0.0))
+        while j < n and rms[j] <= hold_gate:
+            j += 1
+        dur = (j - i) / hz
+        start = t0 + i / hz
+        end = t0 + j / hz
+        if dur >= min_dur and midpoint_in_section(sections or [], start, end):
+            item: dict[str, Any] = {
+                "start_s": round(start, 3),
+                "end_s": round(end, 3),
+                "duration_s": round(dur, 3),
+            }
+            nxt = first_onset_after(next_candidates or [], end)
+            if nxt is not None:
+                item["next_hit_s"] = nxt
+            gaps.append(item)
+        i = max(i + 1, j)
+    return gaps
+
+
+def overlap_gap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return float(a["start_s"]) < float(b["end_s"]) and float(b["start_s"]) < float(a["end_s"])
+
+
+def intersect_gaps(
+    mix_gaps: list[dict[str, Any]],
+    stem_gaps: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not stem_gaps:
+        return mix_gaps
+    kept: list[dict[str, Any]] = []
+    for gap in mix_gaps:
+        match = next((other for other in stem_gaps if overlap_gap(gap, other)), None)
+        if match is None:
+            continue
+        start = max(float(gap["start_s"]), float(match["start_s"]))
+        end = min(float(gap["end_s"]), float(match["end_s"]))
+        if end - start < GAP_MIN_DUR:
+            start = float(gap["start_s"])
+            end = float(gap["end_s"])
+        item = {
+            "start_s": round(start, 3),
+            "end_s": round(end, 3),
+            "duration_s": round(end - start, 3),
+        }
+        if gap.get("next_hit_s") is not None:
+            item["next_hit_s"] = gap["next_hit_s"]
+        kept.append(item)
+    return kept
+
+
+def lyric_cover_spans(lyrics: list[dict[str, Any]], pad: float = VOCAL_COVER_PAD_S) -> list[tuple[float, float]]:
+    spans: list[tuple[float, float]] = []
+    for line in lyrics or []:
+        words = line.get("words") or []
+        timed_words = [w for w in words if isinstance(w, dict) and w.get("start") is not None]
+        if timed_words:
+            for word in timed_words:
+                start = float(word["start"]) - pad
+                end = float(word.get("end") if word.get("end") is not None else word["start"]) + pad
+                spans.append((start, end))
+            continue
+        if line.get("start") is None:
+            continue
+        start = float(line["start"]) - pad
+        end = float(line.get("end") if line.get("end") is not None else line["start"]) + pad
+        spans.append((start, end))
+    return spans
+
+
+def onset_covered(t: float, spans: list[tuple[float, float]]) -> bool:
+    return any(start <= t <= end for start, end in spans)
+
+
+def detect_untranscribed_vocals(
+    vocal_onsets: list[float],
+    lyrics: list[dict[str, Any]],
+    pad: float = VOCAL_COVER_PAD_S,
+) -> list[dict[str, Any]]:
+    if not lyrics:
+        return []
+    spans = lyric_cover_spans(lyrics, pad=pad)
+    events: list[dict[str, Any]] = []
+    for t in vocal_onsets:
+        tt = float(t)
+        if onset_covered(tt, spans):
+            continue
+        events.append({"t": round(tt, 3), "stem": "vocals"})
+    return events
+
+
+def build_event_table(amap: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for burst in amap.get("drum_bursts") or []:
+        hits = [float(t) for t in (burst.get("hits") or [])]
+        density = int(burst.get("count") or len(hits))
+        for hit in hits:
+            rows.append(
+                {
+                    "t": round(hit, 3),
+                    "stem": str(burst.get("stem") or "drums"),
+                    "type": "drum-burst",
+                    "density": density,
+                    "burst_start_s": burst.get("start_s"),
+                    "burst_end_s": burst.get("end_s"),
+                }
+            )
+    for gap in amap.get("gaps") or []:
+        rows.append(
+            {
+                "t": round(float(gap["start_s"]), 3),
+                "stem": "mix",
+                "type": "gap",
+                "density": 0,
+                "end_s": gap.get("end_s"),
+                "duration_s": gap.get("duration_s"),
+                "next_hit_s": gap.get("next_hit_s"),
+            }
+        )
+        if gap.get("next_hit_s") is not None:
+            rows.append(
+                {
+                    "t": round(float(gap["next_hit_s"]), 3),
+                    "stem": "mix",
+                    "type": "hit",
+                    "density": 1,
+                    "after_gap": True,
+                }
+            )
+    for item in amap.get("untranscribed_vocals") or []:
+        rows.append(
+            {
+                "t": round(float(item["t"] if isinstance(item, dict) else item), 3),
+                "stem": "vocals",
+                "type": "untranscribed-vocal",
+                "density": 1,
+            }
+        )
+    rows.sort(key=lambda row: (float(row["t"]), str(row["type"])))
+    return rows
+
+
+def stem_rms_sum(amap: dict[str, Any], sr: int, hz: float) -> list[float]:
+    meta = amap.get("stems_meta") if isinstance(amap.get("stems_meta"), dict) else {}
+    paths = meta.get("stems") if isinstance(meta.get("stems"), dict) else {}
+    curves: list[list[float]] = []
+    for name, path in paths.items():
+        if name == "melody" or not path or not os.path.isfile(str(path)):
+            continue
+        try:
+            y = load_mono_at_sr(str(path), sr)
+        except SystemExit:
+            continue
+        curves.append(rms_series(y, sr, hz))
+    if not curves:
+        return []
+    n = max(len(curve) for curve in curves)
+    padded = [pad_curve(curve, n) for curve in curves]
+    return [sum(curve[i] for curve in padded) for i in range(n)]
+
+
+def drum_onset_source(amap: dict[str, Any]) -> list[float]:
+    drums = [float(t) for t in (amap.get("drum_onsets") or [])]
+    if drums:
+        return drums
+    hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
+    perc = [float(t) for t in ((hpss or {}).get("perc_onsets") or [])]
+    if perc:
+        return perc
+    return [float(t) for t in (amap.get("onsets") or [])]
+
+
+def refresh_kinetic_events(amap: dict[str, Any]) -> None:
+    lyrics = amap.get("lyrics") if isinstance(amap.get("lyrics"), list) else []
+    vocals = [float(t) for t in (amap.get("vocal_onsets") or [])]
+    amap["untranscribed_vocals"] = detect_untranscribed_vocals(vocals, lyrics) if lyrics else []
+    amap["event_table"] = build_event_table(amap)
+
+
+def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
+    sections = list(amap.get("sections") or [])
+    drum_onsets = drum_onset_source(amap)
+    amap["drum_bursts"] = detect_drum_bursts(drum_onsets, sections)
+    mix_rms = rms_series(y, sr, GAP_HZ)
+    next_candidates = [float(t) for t in (amap.get("onsets") or [])]
+    next_candidates.extend(drum_onsets)
+    next_candidates.extend(float(t) for t in (amap.get("vocal_onsets") or []))
+    mix_gaps = detect_sharp_gaps(
+        mix_rms,
+        GAP_HZ,
+        t0=0.0,
+        sections=sections,
+        next_candidates=next_candidates,
+    )
+    stem_sum = stem_rms_sum(amap, sr, GAP_HZ)
+    if stem_sum:
+        stem_gaps = detect_sharp_gaps(
+            stem_sum,
+            GAP_HZ,
+            t0=0.0,
+            sections=sections,
+            next_candidates=next_candidates,
+        )
+        amap["gaps"] = intersect_gaps(mix_gaps, stem_gaps)
+    else:
+        amap["gaps"] = mix_gaps
+    refresh_kinetic_events(amap)
+
+
 def detect_audio_gaps(
     rms: list[float],
     hz: float = ENERGY_HZ,
@@ -460,6 +806,10 @@ def finalize_energy(
     t0 = float(curve.get("t0") or 0.0)
     if n <= 0:
         amap["audio_gaps"] = []
+        amap["drum_bursts"] = []
+        amap["gaps"] = []
+        amap["untranscribed_vocals"] = []
+        amap["event_table"] = []
         return
     hpss = amap.get("hpss") if isinstance(amap.get("hpss"), dict) else None
     if hpss is not None and not hpss.get("perc_rms"):
@@ -504,6 +854,7 @@ def finalize_energy(
     amap["drop_downbeats"] = drop_hits
     drop_time = float(drop_hits[0]["t"]) if drop_hits else first_drop_time(amap.get("sections") or [])
     amap.setdefault("analysis", {})["drop_time"] = drop_time
+    attach_kinetic_events(amap, y, sr)
 
 
 def apply_overrides(amap: dict[str, Any], path: str) -> None:
@@ -642,6 +993,8 @@ def plot_maps(
                 ax_e.plot(ts[: len(drums_bass)], drums_bass, color="#1d4ed8", linewidth=0.7, alpha=0.8, label="drums+bass")
             for gap in amap.get("audio_gaps") or []:
                 ax_e.axvspan(float(gap["start_s"]), float(gap["end_s"]), color="#94a3b8", alpha=0.25)
+            for gap in amap.get("gaps") or []:
+                ax_e.axvspan(float(gap["start_s"]), float(gap["end_s"]), color="#64748b", alpha=0.18)
             ax_e.set_xlim(0, duration)
             ax_e.set_ylim(-0.05, 1.05)
             ax_e.set_ylabel("energy")
@@ -1254,6 +1607,18 @@ def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     gaps = amap.get("audio_gaps") or []
     if gaps:
         print(f"audio_gaps: {len(gaps)}")
+    bursts = amap.get("drum_bursts") or []
+    if bursts:
+        print(f"drum_bursts: {len(bursts)}")
+    sharp = amap.get("gaps") or []
+    if sharp:
+        print(f"gaps: {len(sharp)}")
+    missing = amap.get("untranscribed_vocals") or []
+    if missing:
+        print(f"untranscribed_vocals: {len(missing)}")
+    table = amap.get("event_table") or []
+    if table:
+        print(f"event_table: {len(table)}")
     drops = amap.get("drop_downbeats") or []
     if drops:
         times = ", ".join(str(item.get("t") if isinstance(item, dict) else item) for item in drops)
