@@ -7,6 +7,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -35,7 +37,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--artist", default="", help="artist name")
     p.add_argument("--album", default="", help="album name")
     p.add_argument("--duration", type=float, default=0, help="duration in seconds")
-    p.add_argument("--video-id", default="", help="YouTube video id for Unison")
+    p.add_argument("--video-id", default="", help="YouTube video id for Unison and description fallback")
     p.add_argument("--isrc", default="", help="12-char ISRC")
     p.add_argument("--spotify-id", default="", help="Spotify track id")
     p.add_argument("--amll-platform", default="", help="ncm|qq|am|spotify for AMLL TTML DB")
@@ -410,42 +412,19 @@ def pack(parsed: dict[str, Any], source: str, extra_meta: dict[str, Any] | None 
     }
     if extra_meta:
         meta.update({k: v for k, v in extra_meta.items() if v is not None})
+    if parsed.get("needs_alignment"):
+        meta["needs_alignment"] = True
     return {"lyrics_meta": meta, "lyrics": parsed.get("lines") or []}
 
 
-def fetch_unison(args: argparse.Namespace) -> dict[str, Any] | None:
-    params: dict[str, str] = {}
-    if args.video_id:
-        params["v"] = args.video_id
-    elif args.isrc:
-        params["isrc"] = args.isrc
-        if args.title:
-            params["song"] = args.title
-        if args.artist:
-            params["artist"] = args.artist
-    elif args.title and args.artist:
-        params["song"] = args.title
-        params["artist"] = args.artist
-        if args.album:
-            params["album"] = args.album
-        if args.duration:
-            params["duration"] = str(int(round(args.duration)))
-    else:
+def parse_unison_record(data: dict[str, Any], args: argparse.Namespace) -> dict[str, Any] | None:
+    if not data:
         return None
-    url = "https://unison.betterlyrics.org/lyrics?" + urllib.parse.urlencode(params)
-    status, body, _ = http_get(url)
-    if status != 200:
-        return None
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except json.JSONDecodeError:
-        return None
-    if not payload.get("success"):
-        return None
-    data = payload.get("data") or {}
     if not meta_ok(data.get("song") or "", data.get("artist") or "", None, args):
         return None
     lyrics = data.get("lyrics") or ""
+    if not lyrics:
+        return None
     fmt = (data.get("format") or "").lower()
     parsed = parse_ttml(lyrics) if fmt == "ttml" or lyrics.lstrip().startswith("<") else (
         parse_lrc(lyrics) if fmt == "lrc" else parse_plain(lyrics)
@@ -461,6 +440,77 @@ def fetch_unison(args: argparse.Namespace) -> dict[str, Any] | None:
             "attribution": "Lyrics from Unison (https://unison.betterlyrics.org)",
         },
     )
+
+
+def fetch_unison_payload(url: str) -> Any:
+    status, body, _ = http_get(url)
+    if status != 200:
+        return None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except json.JSONDecodeError:
+        return None
+    if not payload.get("success"):
+        return None
+    return payload.get("data")
+
+
+def fetch_unison_by_video(video_id: str, args: argparse.Namespace) -> dict[str, Any] | None:
+    url = "https://unison.betterlyrics.org/lyrics?" + urllib.parse.urlencode({"v": video_id})
+    data = fetch_unison_payload(url)
+    if not isinstance(data, dict):
+        return None
+    return parse_unison_record(data, args)
+
+
+def fetch_unison(args: argparse.Namespace) -> dict[str, Any] | None:
+    if args.video_id:
+        return fetch_unison_by_video(args.video_id, args)
+    params: dict[str, str] = {}
+    if args.isrc:
+        params["isrc"] = args.isrc
+        if args.title:
+            params["song"] = args.title
+        if args.artist:
+            params["artist"] = args.artist
+        url = "https://unison.betterlyrics.org/lyrics?" + urllib.parse.urlencode(params)
+        data = fetch_unison_payload(url)
+        if isinstance(data, dict):
+            return parse_unison_record(data, args)
+        return None
+    if args.title and args.artist:
+        params["song"] = args.title
+        params["artist"] = args.artist
+        if args.album:
+            params["album"] = args.album
+        if args.duration:
+            params["duration"] = str(int(round(args.duration)))
+        url = "https://unison.betterlyrics.org/lyrics/search?" + urllib.parse.urlencode(params)
+        data = fetch_unison_payload(url)
+        records: list[dict[str, Any]] = []
+        if isinstance(data, list):
+            records = [row for row in data if isinstance(row, dict)]
+        elif isinstance(data, dict):
+            records = [data]
+        ttml_hit = None
+        other_hit = None
+        for cand in records:
+            if not meta_ok(cand.get("song") or "", cand.get("artist") or "", None, args):
+                continue
+            parsed = parse_unison_record(cand, args)
+            if not parsed or not parsed.get("lyrics"):
+                video_id = cand.get("videoId")
+                if video_id:
+                    parsed = fetch_unison_by_video(str(video_id), args)
+            if not parsed or not parsed.get("lyrics"):
+                continue
+            if is_ttml_or_richsync(parsed):
+                ttml_hit = parsed
+                break
+            if other_hit is None:
+                other_hit = parsed
+        return ttml_hit or other_hit
+    return None
 
 
 def fetch_betterlyrics(args: argparse.Namespace) -> dict[str, Any] | None:
@@ -746,27 +796,166 @@ def fetch_spicy(args: argparse.Namespace) -> dict[str, Any] | None:
     )
 
 
-def lookup(args: argparse.Namespace) -> dict[str, Any] | None:
-    cascade = [
-        ("unison", fetch_unison),
-        ("betterlyrics", fetch_betterlyrics),
-        ("lrc.red", fetch_lrcred),
-        ("amll", fetch_amll),
-        ("lrclib", fetch_lrclib),
-        ("spicylyrics", fetch_spicy),
-    ]
-    for name, fn in cascade:
-        try:
-            got = fn(args)
-        except SystemExit:
-            raise
-        except Exception as e:  # noqa: BLE001 — keep cascade moving
-            print(f"warning: {name} lookup failed: {e}", file=sys.stderr)
-            got = None
-        if got and got.get("lyrics"):
+YT_SKIP_LINE = re.compile(r"^(https?://|www\.)", re.I)
+YT_HASHTAG_LINE = re.compile(r"^(?:#\w+\s*)+$")
+
+
+def parse_youtube_description(text: str) -> dict[str, Any]:
+    lines: list[dict[str, Any]] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or YT_SKIP_LINE.match(line) or YT_HASHTAG_LINE.match(line):
+            continue
+        lines.append(
+            {
+                "start": None,
+                "end": None,
+                "text": raw.rstrip(),
+                "agent": None,
+                "bg": False,
+                "translation": None,
+                "roman": None,
+                "words": [],
+            }
+        )
+    return {"sync": "plain", "lines": lines, "format": "plain", "needs_alignment": True}
+
+
+def fetch_youtube_description(args: argparse.Namespace) -> dict[str, Any] | None:
+    video_id = (args.video_id or "").strip()
+    if not video_id:
+        return None
+    yt_dlp = shutil.which("yt-dlp")
+    if not yt_dlp:
+        print("warning: yt-dlp not found; skipping YouTube description fallback", file=sys.stderr)
+        return None
+    url = f"https://www.youtube.com/watch?v={urllib.parse.quote(video_id)}"
+    try:
+        proc = subprocess.run(
+            [yt_dlp, "--print", "description", "--skip-download", "--", url],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"warning: youtube-description lookup failed: {e}", file=sys.stderr)
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    parsed = parse_youtube_description(proc.stdout)
+    if not parsed.get("lines"):
+        return None
+    return pack(
+        parsed,
+        "youtube-description",
+        {
+            "video_id": video_id,
+            "needs_alignment": True,
+            "attribution": "YouTube video description",
+        },
+    )
+
+
+TTML_CASCADE = ("unison", "spicylyrics", "betterlyrics", "lrc.red", "amll")
+LINE_CASCADE = ("lrclib",)
+PLAIN_CASCADE = ("youtube-description",)
+
+
+def cascade_fetchers() -> dict[str, Any]:
+    return {
+        "unison": fetch_unison,
+        "spicylyrics": fetch_spicy,
+        "betterlyrics": fetch_betterlyrics,
+        "lrc.red": fetch_lrcred,
+        "amll": fetch_amll,
+        "lrclib": fetch_lrclib,
+        "youtube-description": fetch_youtube_description,
+    }
+
+
+def is_ttml_or_richsync(got: dict[str, Any] | None) -> bool:
+    if not got:
+        return False
+    meta = got.get("lyrics_meta") or {}
+    fmt = str(meta.get("format") or "").lower()
+    sync = str(meta.get("sync") or "").lower()
+    sync_type = str(meta.get("sync_type") or "").lower()
+    if fmt in {"ttml", "spicy-syllable"}:
+        return True
+    if sync == "word" or sync_type == "richsync":
+        return True
+    return False
+
+
+def is_line_sync(got: dict[str, Any] | None) -> bool:
+    if not got:
+        return False
+    meta = got.get("lyrics_meta") or {}
+    sync = str(meta.get("sync") or "").lower()
+    fmt = str(meta.get("format") or "").lower()
+    return sync == "line" or fmt in {"lrc", "spicy-line", "lyricsfile"}
+
+
+def run_fetch(name: str, args: argparse.Namespace) -> dict[str, Any] | None:
+    fn = cascade_fetchers()[name]
+    try:
+        got = fn(args)
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001 — keep cascade moving
+        print(f"warning: {name} lookup failed: {e}", file=sys.stderr)
+        got = None
+    if got and got.get("lyrics"):
+        return got
+    print(f"miss: {name}")
+    return None
+
+
+def lookup(args: argparse.Namespace, include_plain: bool = True) -> dict[str, Any] | None:
+    held_line: dict[str, Any] | None = None
+    held_plain: dict[str, Any] | None = None
+    spicy_key = (os.environ.get("SPICY_LYRICS_API_KEY") or "").strip()
+
+    for name in TTML_CASCADE:
+        if name == "spicylyrics" and not spicy_key:
+            print("skip: spicylyrics (SPICY_LYRICS_API_KEY unset)")
+            continue
+        got = run_fetch(name, args)
+        if not got:
+            continue
+        if is_ttml_or_richsync(got):
             print(f"matched: {name} ({(got.get('lyrics_meta') or {}).get('sync')})")
             return got
-        print(f"miss: {name}")
+        if is_line_sync(got) and held_line is None:
+            held_line = got
+            print(f"held: {name} (line sync; still looking for TTML/richsync)")
+            continue
+        if held_plain is None:
+            held_plain = got
+            print(f"held: {name} (plain; still looking for TTML/richsync)")
+
+    if held_line:
+        name = (held_line.get("lyrics_meta") or {}).get("source") or "line"
+        print(f"matched: {name} ({(held_line.get('lyrics_meta') or {}).get('sync')})")
+        return held_line
+
+    for name in LINE_CASCADE:
+        got = run_fetch(name, args)
+        if got:
+            print(f"matched: {name} ({(got.get('lyrics_meta') or {}).get('sync')})")
+            return got
+
+    if held_plain:
+        name = (held_plain.get("lyrics_meta") or {}).get("source") or "plain"
+        print(f"matched: {name} (plain)")
+        return held_plain
+
+    if include_plain:
+        for name in PLAIN_CASCADE:
+            got = run_fetch(name, args)
+            if got:
+                print(f"matched: {name} (plain; needs alignment)")
+                return got
     return None
 
 
@@ -791,13 +980,19 @@ def main() -> None:
         parsed = detect_and_parse(text, args.file)
         result = pack(parsed, "user-file", {"path": os.path.abspath(args.file), "title": args.title or None, "artist": args.artist or None})
     elif not args.skip_lookup:
-        result = lookup(args)
+        result = lookup(args, include_plain=not bool(args.plain))
     if result is None and args.plain:
         with open(args.plain, encoding="utf-8") as f:
-            result = pack(parse_plain(f.read()), "plain-fallback")
+            result = pack(parse_plain(f.read()), "plain-fallback", {"needs_alignment": True})
         print("note: no timed lyrics found; stored plain text. Run forced alignment (see references/lyrics.md).")
+    if result is None and not args.skip_lookup:
+        result = fetch_youtube_description(args)
+        if result:
+            print("matched: youtube-description (plain; needs alignment)")
     if result is None:
-        die("no lyrics found. Supply --file, catalog identifiers, or --plain.")
+        die("no lyrics found. Supply --file, catalog identifiers, --plain, or --video-id.")
+    if (result.get("lyrics_meta") or {}).get("needs_alignment") or (result.get("lyrics_meta") or {}).get("sync") == "plain":
+        print("note: plain lyrics need forced alignment (see references/lyrics.md).")
 
     out_path = args.out or ("lyrics.json" if not args.merge_into else "")
     if out_path:

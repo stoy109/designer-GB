@@ -7,3 +7,4 @@
 - MCP tools depend on the user's configuration. Check availability before using Figma, Canva, Jitter, HyperFrames, Blender, Slides, or other design tools. If a required tool is missing, follow the capability matrix in the root `SKILL.md`.
 - Subagents run in the background in OpenCode v2. Wait for their results before continuing.
 - Respect the active agent's permissions. If the Plan agent is active and the user wants implementation, ask the user to switch to Build.
+- Builder agents run the lyric fetch chain themselves via `motion/scripts/align_lyrics.py`. Keep looking for a TTML source for the video id before accepting a plain `lyrics.txt`.

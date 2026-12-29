@@ -10,3 +10,4 @@
 - Use Figma, Canva, Jitter, HyperFrames, Blender, Slides, or other design tools only if their MCP or plugin tools are available in this session. If a required tool is missing, follow the capability matrix in the root `SKILL.md`.
 - If a command is blocked, request approval through the normal permission flow when available; otherwise use a fallback and report the limitation.
 - Delegate only when the shared workflow calls for it. State the split, the expected return, and wait for all results.
+- Builder agents run the lyric fetch chain themselves via `motion/scripts/align_lyrics.py`. Keep looking for a TTML source for the video id before accepting a plain `lyrics.txt`.
