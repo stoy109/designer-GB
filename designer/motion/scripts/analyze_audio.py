@@ -26,6 +26,9 @@ GAP_HZ = 50
 GAP_MIN_DUR = 0.12
 BURST_WINDOW_S = 0.6
 BURST_MIN_HITS = 4
+BURST_FILL_MIN_IOI = 0.06
+BURST_FILL_MAX_IOI = 0.30
+BURST_RELEASE_SLACK_S = 0.04
 VOCAL_COVER_PAD_S = 0.06
 HOP = 512
 ANALYSIS_SR = 22050
@@ -323,11 +326,320 @@ def onset_rate(onsets: list[float], start: float, end: float) -> float:
     return sum(1 for t in onsets if start <= float(t) < end) / dur
 
 
+def burst_record(hits: list[float]) -> dict[str, Any]:
+    clean = sorted({round(float(t), 3) for t in hits})
+    start_s = clean[0]
+    end_s = clean[-1]
+    return {
+        "start_s": round(start_s, 3),
+        "end_s": round(end_s, 3),
+        "duration_s": round(end_s - start_s, 3),
+        "hits": clean,
+        "count": len(clean),
+        "stem": "drums",
+    }
+
+
+def merge_drum_bursts(bursts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not bursts:
+        return []
+    ordered = sorted(bursts, key=lambda item: float(item["start_s"]))
+    merged: list[dict[str, Any]] = [dict(ordered[0])]
+    for item in ordered[1:]:
+        prev = merged[-1]
+        if float(item["start_s"]) <= float(prev["end_s"]) + 0.08:
+            hits = sorted({float(t) for t in (prev.get("hits") or [])} | {float(t) for t in (item.get("hits") or [])})
+            merged[-1] = burst_record(hits)
+        else:
+            merged.append(dict(item))
+    return merged
+
+
+def beat_period_s(beats: list[float] | None, bpm: float | None) -> float:
+    times = [float(t) for t in (beats or [])]
+    if len(times) >= 2:
+        ibi = [b - a for a, b in zip(times, times[1:]) if b > a]
+        med = median(ibi)
+        if med and med > 0.12:
+            return float(med)
+    if bpm and float(bpm) > 1.0:
+        return 60.0 / float(bpm)
+    return 0.5
+
+
+def sample_series(curve: list[float], hz: float, t: float, t0: float = 0.0) -> float:
+    if not curve or hz <= 0:
+        return 0.0
+    idx = int(round((float(t) - t0) * hz))
+    lo = max(0, idx - 1)
+    hi = min(len(curve), idx + 2)
+    window = curve[lo:hi]
+    return max(window) if window else 0.0
+
+
+def surrounding_bar_median(
+    curve: list[float],
+    hz: float,
+    start: float,
+    end: float,
+    bar_s: float,
+    t0: float = 0.0,
+) -> float:
+    if not curve or hz <= 0:
+        return 0.0
+    left0 = max(t0, start - bar_s)
+    right1 = end + bar_s
+    vals: list[float] = []
+    i = max(0, int((left0 - t0) * hz))
+    n = len(curve)
+    while i < n:
+        t = t0 + i / hz
+        if t > right1:
+            break
+        if t < start - 1e-4 or t > end + 1e-4:
+            vals.append(float(curve[i]))
+        i += 1
+    med = median(vals)
+    return float(med) if med is not None else 0.0
+
+
+def drum_feature_curves(amap: dict[str, Any], y: Any, sr: int) -> dict[str, Any]:
+    librosa = need("librosa")
+    np = need("numpy")
+    drum_y = y
+    meta = amap.get("stems_meta") if isinstance(amap.get("stems_meta"), dict) else {}
+    paths = meta.get("stems") if isinstance(meta.get("stems"), dict) else {}
+    drum_path = paths.get("drums")
+    if drum_path and os.path.isfile(str(drum_path)):
+        try:
+            drum_y = load_mono_at_sr(str(drum_path), sr)
+        except SystemExit:
+            drum_y = y
+    onset_env = librosa.onset.onset_strength(y=drum_y, sr=sr, hop_length=HOP)
+    env_hz = float(sr) / float(HOP)
+    n_fft = 1024
+    spec = np.abs(librosa.stft(drum_y, n_fft=n_fft, hop_length=HOP))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+    band = (freqs >= 120.0) & (freqs <= 4000.0)
+    band_curve = spec[band].sum(axis=0) if np.any(band) else spec.sum(axis=0)
+    return {
+        "onset_env": [float(x) for x in onset_env.tolist()],
+        "band": [float(x) for x in band_curve.tolist()],
+        "hz": env_hz,
+        "t0": 0.0,
+    }
+
+
+def hit_is_accent(
+    t: float,
+    features: dict[str, Any] | None,
+    bar_env: float,
+    bar_band: float,
+) -> bool:
+    if not features:
+        return False
+    hz = float(features.get("hz") or 0.0)
+    t0 = float(features.get("t0") or 0.0)
+    env = [float(x) for x in (features.get("onset_env") or [])]
+    band = [float(x) for x in (features.get("band") or [])]
+    env_ok = bar_env > 0.0 and sample_series(env, hz, t, t0) >= 1.20 * bar_env
+    band_ok = bar_band > 0.0 and sample_series(band, hz, t, t0) >= 1.25 * bar_band
+    return bool(env_ok or band_ok)
+
+
+def onset_feature_median(
+    times: list[float],
+    curve: list[float],
+    hz: float,
+    t0: float,
+    start: float,
+    end: float,
+    bar_s: float,
+) -> float:
+    vals = [
+        sample_series(curve, hz, t, t0)
+        for t in times
+        if (start - bar_s <= t < start - 1e-4) or (end + 1e-4 < t <= end + bar_s)
+    ]
+    if not vals:
+        vals = [sample_series(curve, hz, t, t0) for t in times]
+    med = median(vals)
+    return float(med) if med is not None else 0.0
+
+
+def accent_subruns(
+    hits: list[float],
+    features: dict[str, Any] | None,
+    bar_s: float,
+    min_hits: int,
+    times: list[float] | None = None,
+) -> list[list[float]]:
+    if not features or len(hits) < min_hits:
+        return []
+    hz = float(features.get("hz") or 0.0)
+    t0 = float(features.get("t0") or 0.0)
+    env = [float(x) for x in (features.get("onset_env") or [])]
+    band = [float(x) for x in (features.get("band") or [])]
+    pool = list(times or hits)
+    bar_env = onset_feature_median(pool, env, hz, t0, hits[0], hits[-1], bar_s)
+    bar_band = onset_feature_median(pool, band, hz, t0, hits[0], hits[-1], bar_s)
+    groups: list[list[float]] = []
+    current: list[float] = []
+    for t in hits:
+        if hit_is_accent(t, features, bar_env, bar_band):
+            current.append(t)
+            continue
+        if len(current) >= min_hits:
+            groups.append(current)
+        current = []
+    if len(current) >= min_hits:
+        groups.append(current)
+    return groups
+
+
+def fill_run_accepted(
+    hits: list[float],
+    times: list[float],
+    features: dict[str, Any] | None,
+    bar_s: float,
+) -> bool:
+    if len(hits) < BURST_MIN_HITS:
+        return False
+    iois = [b - a for a, b in zip(hits, hits[1:]) if b > a]
+    med_ioi = median(iois) or 1.0
+    start = hits[0]
+    end = hits[-1]
+    surround = [t for t in times if start - bar_s <= t < start or end < t <= end + bar_s]
+    surround_iois = [b - a for a, b in zip(surround, surround[1:]) if b > a]
+    surround_ioi = median(surround_iois)
+    shorter = surround_ioi is not None and med_ioi <= 0.72 * float(surround_ioi)
+    if shorter:
+        return True
+    if not features:
+        return False
+    hz = float(features.get("hz") or 0.0)
+    t0 = float(features.get("t0") or 0.0)
+    env = [float(x) for x in (features.get("onset_env") or [])]
+    band = [float(x) for x in (features.get("band") or [])]
+    hit_env = [sample_series(env, hz, t, t0) for t in hits]
+    hit_band = [sample_series(band, hz, t, t0) for t in hits]
+    env_med = median(hit_env) or 0.0
+    band_med = median(hit_band) or 0.0
+    bar_env = surrounding_bar_median(env, hz, start, end, bar_s, t0)
+    bar_band = surrounding_bar_median(band, hz, start, end, bar_s, t0)
+    strong_env = bar_env > 0.0 and env_med >= 1.20 * bar_env
+    strong_band = bar_band > 0.0 and band_med >= 1.25 * bar_band
+    return bool(strong_env or strong_band)
+
+
+def detect_subdivision_fills(
+    times: list[float],
+    beats: list[float] | None = None,
+    bpm: float | None = None,
+    features: dict[str, Any] | None = None,
+    min_hits: int = BURST_MIN_HITS,
+) -> list[dict[str, Any]]:
+    if len(times) < min_hits:
+        return []
+    period = beat_period_s(beats, bpm)
+    bar_s = max(0.8, 4.0 * period)
+    eighth = period / 2.0
+    sixteenth = period / 4.0
+    bursts: list[dict[str, Any]] = []
+    i = 0
+    n = len(times)
+    while i < n:
+        run = [times[i]]
+        k = i + 1
+        while k < n:
+            ioi = times[k] - run[-1]
+            if ioi < BURST_FILL_MIN_IOI or ioi > BURST_FILL_MAX_IOI:
+                break
+            trial = run + [times[k]]
+            iois = [b - a for a, b in zip(trial, trial[1:])]
+            med = median(iois) or ioi
+            even = all(abs(step - med) <= 0.30 * med for step in iois)
+            grid = (
+                abs(med - eighth) <= 0.28 * eighth
+                or abs(med - sixteenth) <= 0.28 * max(sixteenth, 1e-3)
+                or (BURST_FILL_MIN_IOI <= med <= BURST_FILL_MAX_IOI)
+            )
+            if not (even and grid):
+                break
+            run = trial
+            k += 1
+        if len(run) >= min_hits:
+            if fill_run_accepted(run, times, features, bar_s):
+                bursts.append(burst_record(run))
+            else:
+                for group in accent_subruns(run, features, bar_s, min_hits, times=times):
+                    bursts.append(burst_record(group))
+            i = k
+            continue
+        i += 1
+    return bursts
+
+
+def strong_onset_times(
+    times: list[float],
+    features: dict[str, Any] | None,
+) -> list[float]:
+    if not features:
+        return list(times)
+    hz = float(features.get("hz") or 0.0)
+    t0 = float(features.get("t0") or 0.0)
+    env = [float(x) for x in (features.get("onset_env") or [])]
+    if not env or hz <= 0:
+        return list(times)
+    peak = max(env) if env else 0.0
+    gate = max(0.08 * peak, (median(env) or 0.0) * 1.15)
+    return [t for t in times if sample_series(env, hz, t, t0) >= gate]
+
+
+def burst_release_time(
+    end_s: float,
+    downbeats: list[float] | None,
+    transients: list[float] | None,
+    slack: float = BURST_RELEASE_SLACK_S,
+) -> float:
+    downs = sorted(float(t) for t in (downbeats or []) if float(t) >= end_s - slack)
+    hits = sorted(float(t) for t in (transients or []) if float(t) >= end_s + slack)
+    next_down = downs[0] if downs else None
+    next_hit = hits[0] if hits else None
+    if next_down is not None and next_down - end_s <= 1.25:
+        if next_hit is None or next_down <= next_hit + slack:
+            return round(next_down, 3)
+        return round(next_hit, 3)
+    if next_hit is not None:
+        return round(next_hit, 3)
+    if next_down is not None:
+        return round(next_down, 3)
+    return round(end_s, 3)
+
+
+def assign_burst_releases(
+    bursts: list[dict[str, Any]],
+    downbeats: list[float] | None,
+    transients: list[float] | None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for burst in bursts:
+        item = dict(burst)
+        item["release_s"] = burst_release_time(float(item["end_s"]), downbeats, transients)
+        out.append(item)
+    return out
+
+
 def detect_drum_bursts(
     onsets: list[float],
     sections: list[dict[str, Any]] | None = None,
     window_s: float = BURST_WINDOW_S,
     min_hits: int = BURST_MIN_HITS,
+    beats: list[float] | None = None,
+    downbeats: list[float] | None = None,
+    bpm: float | None = None,
+    features: dict[str, Any] | None = None,
+    transients: list[float] | None = None,
 ) -> list[dict[str, Any]]:
     times = sorted(float(t) for t in onsets)
     if len(times) < min_hits:
@@ -363,28 +675,12 @@ def detect_drum_bursts(
             k += 1
         hits = sorted({round(t, 3) for t in hits})
         if len(hits) >= min_hits:
-            start_s = hits[0]
-            end_s = hits[-1]
-            if bursts and start_s <= float(bursts[-1]["end_s"]) + 0.08:
-                prev = bursts[-1]
-                merged = sorted({float(t) for t in (prev.get("hits") or [])} | set(hits))
-                prev["hits"] = [round(t, 3) for t in merged]
-                prev["count"] = len(merged)
-                prev["end_s"] = round(merged[-1], 3)
-                prev["duration_s"] = round(float(prev["end_s"]) - float(prev["start_s"]), 3)
-            else:
-                bursts.append(
-                    {
-                        "start_s": round(start_s, 3),
-                        "end_s": round(end_s, 3),
-                        "duration_s": round(end_s - start_s, 3),
-                        "hits": hits,
-                        "count": len(hits),
-                        "stem": "drums",
-                    }
-                )
+            bursts.append(burst_record(hits))
         i = max(i + 1, k if k > i else i + 1)
-    return bursts
+    fills = detect_subdivision_fills(times, beats=beats, bpm=bpm, features=features, min_hits=min_hits)
+    merged = merge_drum_bursts(bursts + fills)
+    release_hits = strong_onset_times(list(transients or times), features)
+    return assign_burst_releases(merged, downbeats, release_hits)
 
 
 def midpoint_in_section(sections: list[dict[str, Any]], start: float, end: float) -> bool:
@@ -531,6 +827,19 @@ def build_event_table(amap: dict[str, Any]) -> list[dict[str, Any]]:
                     "density": density,
                     "burst_start_s": burst.get("start_s"),
                     "burst_end_s": burst.get("end_s"),
+                    "release_s": burst.get("release_s"),
+                }
+            )
+        release = burst.get("release_s")
+        if release is not None and hits and float(release) > float(hits[-1]) + 0.02:
+            rows.append(
+                {
+                    "t": round(float(release), 3),
+                    "stem": str(burst.get("stem") or "drums"),
+                    "type": "hit",
+                    "density": 1,
+                    "after_burst": True,
+                    "burst_end_s": burst.get("end_s"),
                 }
             )
     for gap in amap.get("gaps") or []:
@@ -608,7 +917,16 @@ def refresh_kinetic_events(amap: dict[str, Any]) -> None:
 def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
     sections = list(amap.get("sections") or [])
     drum_onsets = drum_onset_source(amap)
-    amap["drum_bursts"] = detect_drum_bursts(drum_onsets, sections)
+    features = drum_feature_curves(amap, y, sr)
+    amap["drum_bursts"] = detect_drum_bursts(
+        drum_onsets,
+        sections,
+        beats=[float(t) for t in (amap.get("beats") or [])],
+        downbeats=[float(t) for t in (amap.get("downbeats") or [])],
+        bpm=float(amap["bpm"]) if amap.get("bpm") else None,
+        features=features,
+        transients=drum_onsets,
+    )
     mix_rms = rms_series(y, sr, GAP_HZ)
     next_candidates = [float(t) for t in (amap.get("onsets") or [])]
     next_candidates.extend(drum_onsets)

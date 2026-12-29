@@ -249,6 +249,13 @@ def check_analyze_audio_stems() -> None:
         fail(f"analyze_audio stems tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
 
+def check_visual_hits_self_test() -> None:
+    script = ROOT / "designer" / "motion" / "scripts" / "verify_visual_hits.py"
+    proc = run([sys.executable, str(script), "--self-test"])
+    if proc.returncode != 0 or "self-test: ok" not in proc.stdout:
+        fail(f"verify_visual_hits.py --self-test failed: {proc.stderr.strip() or proc.stdout.strip()}")
+
+
 def check_align_lyrics_cascade() -> None:
     script = ROOT / "scripts" / "test_align_lyrics.py"
     proc = run([sys.executable, str(script)])
@@ -281,6 +288,7 @@ def main() -> int:
         ("align_lyrics cascade", check_align_lyrics_cascade),
         ("export_cues smoke", check_export_cues),
         ("analyze_audio stems", check_analyze_audio_stems),
+        ("visual hits self-test", check_visual_hits_self_test),
         ("blender_check self-test", check_blender_self_test),
     ]
     failed = 0

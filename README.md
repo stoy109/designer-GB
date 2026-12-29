@@ -29,7 +29,7 @@ designer/
 ├── motion/
 │   ├── guide.md                # cross-medium motion router
 │   ├── references/             # web, slides, video, audio, lyrics
-│   └── scripts/                # analyze_audio, align_lyrics, export_cues
+│   └── scripts/                # analyze_audio, align_lyrics, export_cues, verify_visual_hits
 └── 3d/
     ├── guide.md                # 3D router
     ├── references/             # assets, blender, look, animation, web-3d

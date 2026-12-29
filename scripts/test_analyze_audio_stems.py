@@ -40,21 +40,36 @@ def write_tone_wav(path: Path, seconds: float = 2.0, sr: int = 22050, freq: floa
 
 
 def write_click_wav(path: Path, seconds: float = 2.0, sr: int = 22050, clicks: tuple[float, ...] = (0.25, 0.75, 1.25, 1.75)) -> None:
+    write_accent_click_wav(path, seconds=seconds, sr=sr, clicks=tuple((t, 0.9) for t in clicks))
+
+
+def write_accent_click_wav(
+    path: Path,
+    seconds: float,
+    clicks: tuple[tuple[float, float], ...],
+    sr: int = 22050,
+    bed_amp: float = 0.0,
+    bed_freq: float = 90.0,
+) -> None:
     n = int(seconds * sr)
-    samples = [0] * n
+    samples = [0.0] * n
     width = int(0.012 * sr)
-    for t in clicks:
+    if bed_amp:
+        for i in range(n):
+            samples[i] += bed_amp * math.sin(2 * math.pi * bed_freq * i / sr)
+    for t, amp in clicks:
         start = int(t * sr)
         for i in range(width):
             idx = start + i
             if 0 <= idx < n:
                 env = 1.0 - (i / width)
-                samples[idx] = int(0.9 * env * 32767)
+                samples[idx] += float(amp) * env
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sr)
-        wf.writeframes(struct.pack("<" + "h" * n, *samples))
+        packed = [int(max(-1.0, min(1.0, sample)) * 32767) for sample in samples]
+        wf.writeframes(struct.pack("<" + "h" * n, *packed))
 
 
 def write_gated_tone_wav(
@@ -867,6 +882,82 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             hit_times = [float(row["t"]) for row in burst_rows]
             for expected in fill[:4]:
                 self.assertTrue(any(abs(t - expected) <= 0.06 for t in hit_times), expected)
+            self.assertIn("release_s", match)
+
+    def test_drum_bursts_detect_eighth_fill_in_loud_passage(self) -> None:
+        seconds = 6.0
+        groove = tuple((round(i * 0.2, 3), 0.28) for i in range(1, 29))
+        fill_times = (2.2, 2.4, 2.6, 2.8, 3.0)
+        clicks = []
+        fill_set = {round(t, 3) for t in fill_times}
+        for t, amp in groove:
+            clicks.append((t, 0.95 if round(t, 3) in fill_set else amp))
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_custom_stems(
+                Path(tmp),
+                seconds=seconds,
+                drums_writer=lambda path: write_accent_click_wav(
+                    path,
+                    seconds=seconds,
+                    clicks=tuple(clicks),
+                    bed_amp=0.22,
+                    bed_freq=110.0,
+                ),
+                other_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=330.0, amp=0.35),
+                bass_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=70.0, amp=0.4),
+            )
+            bursts = data.get("drum_bursts") or []
+            match = None
+            for item in bursts:
+                hits = [float(t) for t in (item.get("hits") or [])]
+                if hits and min(hits) <= 2.28 and max(hits) >= 2.92:
+                    match = item
+                    break
+            self.assertIsNotNone(match, bursts)
+            self.assertGreaterEqual(int(match["count"]), 4)
+            hit_times = [float(t) for t in (match.get("hits") or [])]
+            for expected in fill_times[:4]:
+                self.assertTrue(any(abs(t - expected) <= 0.06 for t in hit_times), (expected, hit_times))
+            self.assertIn("release_s", match)
+            release = float(match["release_s"])
+            self.assertGreaterEqual(release, float(match["end_s"]) - 0.04)
+            table = data.get("event_table") or []
+            self.assertTrue(any(row.get("type") == "drum-burst" for row in table))
+
+    def test_drum_burst_release_uses_next_downbeat_not_later_time(self) -> None:
+        sys.path.insert(0, str(STEMS_MOD))
+        from analyze_audio import detect_drum_bursts
+
+        groove = [round(i * 0.2, 3) for i in range(0, 30)]
+        fill = [2.2, 2.4, 2.6, 2.8, 3.0]
+        features = {
+            "hz": 50.0,
+            "t0": 0.0,
+            "onset_env": [0.2] * 300,
+            "band": [0.2] * 300,
+        }
+        for t in fill:
+            idx = int(round(t * 50.0))
+            features["onset_env"][idx] = 0.9
+            features["band"][idx] = 0.95
+        bursts = detect_drum_bursts(
+            groove,
+            [{"start": 0.0, "end": 6.0, "label": "peak"}],
+            beats=[round(i * 0.4, 3) for i in range(0, 16)],
+            downbeats=[0.0, 1.6, 3.2, 4.8],
+            bpm=150.0,
+            features=features,
+            transients=groove,
+        )
+        match = None
+        for item in bursts:
+            hits = [float(t) for t in (item.get("hits") or [])]
+            if hits and min(hits) <= 2.28 and max(hits) >= 2.92:
+                match = item
+                break
+        self.assertIsNotNone(match, bursts)
+        self.assertAlmostEqual(float(match["release_s"]), 3.2, delta=0.05)
+        self.assertGreater(float(match["release_s"]), float(match["end_s"]))
 
     def test_gaps_detect_short_silence_and_next_hit(self) -> None:
         seconds = 4.0

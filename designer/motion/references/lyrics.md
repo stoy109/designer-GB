@@ -30,7 +30,7 @@ When no timed lyrics exist and the remaining text is plain (user `--plain`, LRCL
 2. Align with **`ctc-forced-aligner`** from GitHub (`https://github.com/MahmoudAshraf97/ctc-forced-aligner`). The PyPI package of that name is a different project. Default MMS model is CC-BY-NC 4.0.
 3. No text at all: `whisperX` (transcription + alignment) in a separate env. `stable-ts` is archived.
 
-Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `audio-map.json` with `--merge-into`. That merge refreshes `untranscribed_vocals` and `event_table`. Then export cues with `../scripts/export_cues.py`. TTML syllable spans time the sung line. They do not replace vocal-stem onset detection: a vocal onset outside every syllable span (±60 ms) is an untranscribed chop and still needs a visual hit.
+Write normalized `lyrics` + `lyrics_meta` (per-line and per-word). Merge into `audio-map.json` with `--merge-into`. That merge refreshes `untranscribed_vocals` and `event_table`. Then export cues with `../scripts/export_cues.py`. TTML syllable spans time the sung line. They do not replace vocal-stem onset detection: a vocal onset outside every syllable span (±60 ms) is an untranscribed chop and still needs a scene-cut visual hit. Drum-burst release follows audio `release_s`, not the lyric-line end; the sung line may continue over the new scene.
 
 ## On-screen treatment
 
