@@ -1,6 +1,6 @@
 # Other harnesses
 
-Follow the root workflow using the equivalent tools available in this session. Run bundled scripts with the shell, using absolute paths to the skill directory. Open rendered images with an image-capable tool. If none exists, report that visual review was not done. If a permission blocks a step, use the harness's normal approval flow or a fallback. Do not change permission settings. If Blender, Canva, Jitter, HyperFrames, Figma, or a browser render check is missing, follow the capability matrix in the root `SKILL.md`.
+Follow the root workflow using the equivalent tools available in this session. Run bundled scripts with the shell, using absolute paths to the skill directory. Open rendered images with an image-capable tool. If none exists, report that visual review was not done. If a permission blocks a step, use the harness's normal approval flow or a fallback. Do not change permission settings. If Blender, Canva, Jitter, HyperFrames, Figma, or a browser render check is missing, follow the capability matrix in the root `SKILL.md`. Builder agents run the lyric fetch chain themselves via `motion/scripts/align_lyrics.py`. Keep looking for a TTML source for the video id before accepting a plain `lyrics.txt`.
 
 ## GitHub Copilot
 

@@ -8,3 +8,4 @@
 - If the conversation was compacted and details are missing, re-read the root skill and the active domain `guide.md` before continuing.
 - Cloud sessions and Cowork do not read local `~/.claude/skills/`. Commit the skill into the project or sync it through the account.
 - If `CLAUDE.md` already exists, import shared project notes with `@AGENTS.md` rather than duplicating the skill body.
+- Builder agents run the lyric fetch chain themselves via `motion/scripts/align_lyrics.py`. Keep looking for a TTML source for the video id before accepting a plain `lyrics.txt`.
