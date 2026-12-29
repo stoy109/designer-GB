@@ -196,6 +196,10 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertIn("energy_curve", data)
             self.assert_combined_energy(data)
             self.assertIsInstance(data.get("audio_gaps"), list)
+            self.assertIsInstance(data.get("drum_bursts"), list)
+            self.assertIsInstance(data.get("gaps"), list)
+            self.assertIsInstance(data.get("untranscribed_vocals"), list)
+            self.assertIsInstance(data.get("event_table"), list)
             self.assertNotIn("stems_meta", data)
             self.assertNotIn("stems_energy", data)
             self.assertNotIn("drum_onsets", data)
@@ -228,6 +232,9 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertIn("energy_curve", data)
             self.assert_combined_energy(data)
             self.assertIsInstance(data.get("audio_gaps"), list)
+            self.assertIsInstance(data.get("drum_bursts"), list)
+            self.assertIsInstance(data.get("gaps"), list)
+            self.assertIsInstance(data.get("event_table"), list)
             self.assertIn("beats", data)
             meta = data.get("stems_meta") or {}
             self.assertEqual(meta.get("backend"), "none")
@@ -290,6 +297,10 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertEqual(len(data["energy_curve"].get("all_stems_rms") or []), len(main))
             self.assertIsInstance(data.get("audio_gaps"), list)
             self.assertIsInstance(data.get("drop_downbeats"), list)
+            self.assertIsInstance(data.get("drum_bursts"), list)
+            self.assertIsInstance(data.get("gaps"), list)
+            self.assertIsInstance(data.get("untranscribed_vocals"), list)
+            self.assertIsInstance(data.get("event_table"), list)
             self.assertEqual(energy.get("hz"), 10)
             for name in STEM_NAMES:
                 curve = energy.get(name)
@@ -827,6 +838,159 @@ class AnalyzeAudioStemsTests(unittest.TestCase):
             self.assertLess(abs(t - drop_t), 0.12)
             self.assertGreater(t, 7.7)
             self.assertAlmostEqual(float((data.get("analysis") or {}).get("drop_time")), t, places=3)
+
+    def test_drum_bursts_detect_dense_fill_and_list_hits(self) -> None:
+        seconds = 4.0
+        fill = tuple(1.00 + i * 0.08 for i in range(8))
+        sparse = (0.25, 0.75, 2.50, 3.25)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._run_custom_stems(
+                Path(tmp),
+                seconds=seconds,
+                drums_writer=lambda path: write_click_wav(path, seconds=seconds, clicks=sparse + fill),
+                other_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=330.0, amp=0.15),
+            )
+            bursts = data.get("drum_bursts") or []
+            self.assertGreaterEqual(len(bursts), 1)
+            match = None
+            for item in bursts:
+                hits = [float(t) for t in (item.get("hits") or [])]
+                if hits and min(hits) <= 1.12 and max(hits) >= 1.40:
+                    match = item
+                    break
+            self.assertIsNotNone(match)
+            self.assertGreaterEqual(int(match["count"]), 4)
+            self.assertGreaterEqual(len(match.get("hits") or []), 4)
+            table = data.get("event_table") or []
+            burst_rows = [row for row in table if row.get("type") == "drum-burst"]
+            self.assertGreaterEqual(len(burst_rows), 4)
+            hit_times = [float(row["t"]) for row in burst_rows]
+            for expected in fill[:4]:
+                self.assertTrue(any(abs(t - expected) <= 0.06 for t in hit_times), expected)
+
+    def test_gaps_detect_short_silence_and_next_hit(self) -> None:
+        seconds = 4.0
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "gap.wav"
+            out = tmp_path / "audio-map.json"
+            plots = tmp_path / "plots"
+            stems_dir = tmp_path / "stems"
+            stems_dir.mkdir()
+            write_gated_tone_wav(
+                wav,
+                seconds=seconds,
+                freq=220.0,
+                amp=0.4,
+                silent_ranges=((1.50, 1.68),),
+            )
+            write_gated_tone_wav(
+                stems_dir / "drums.wav",
+                seconds=seconds,
+                freq=120.0,
+                amp=0.45,
+                silent_ranges=((1.50, 1.68),),
+            )
+            write_gated_tone_wav(
+                stems_dir / "bass.wav",
+                seconds=seconds,
+                freq=80.0,
+                amp=0.4,
+                silent_ranges=((1.50, 1.68),),
+            )
+            write_gated_tone_wav(
+                stems_dir / "vocals.wav",
+                seconds=seconds,
+                freq=440.0,
+                amp=0.2,
+                silent_ranges=((1.50, 1.68),),
+            )
+            write_gated_tone_wav(
+                stems_dir / "other.wav",
+                seconds=seconds,
+                freq=330.0,
+                amp=0.2,
+                silent_ranges=((1.50, 1.68),),
+            )
+            proc = run_analyze(
+                [
+                    str(wav),
+                    "--out",
+                    str(out),
+                    "--plots",
+                    str(plots),
+                    "--stems",
+                    "--stems-dir",
+                    str(stems_dir),
+                ]
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            gaps = data.get("gaps") or []
+            self.assertGreaterEqual(len(gaps), 1)
+            match = None
+            for item in gaps:
+                if float(item["start_s"]) <= 1.56 and float(item["end_s"]) >= 1.62:
+                    match = item
+            self.assertIsNotNone(match)
+            self.assertGreaterEqual(float(match["duration_s"]), 0.12)
+            self.assertLess(float(match["duration_s"]), 0.40)
+            table = data.get("event_table") or []
+            self.assertTrue(any(row.get("type") == "gap" for row in table))
+
+    def test_untranscribed_vocals_ignore_ttml_covered_onsets(self) -> None:
+        seconds = 3.0
+        clicks = (0.40, 0.90, 1.50, 2.10)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data = self._run_custom_stems(
+                tmp_path,
+                seconds=seconds,
+                drums_writer=lambda path: write_click_wav(path, seconds=seconds, clicks=(0.5, 1.5, 2.5)),
+                other_writer=lambda path: write_tone_wav(path, seconds=seconds, freq=330.0, amp=0.12),
+                vocals_writer=lambda path: write_click_wav(path, seconds=seconds, clicks=clicks),
+            )
+            self.assertEqual(data.get("untranscribed_vocals") or [], [])
+            ttml = tmp_path / "lyrics.ttml"
+            ttml.write_text(
+                """<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml">
+  <body>
+    <div>
+      <p begin="0.35s" end="1.60s">
+        <span begin="0.35s" end="0.50s">covered</span>
+        <span begin="1.45s" end="1.60s">line</span>
+      </p>
+    </div>
+  </body>
+</tt>
+""",
+                encoding="utf-8",
+            )
+            amap_path = tmp_path / "audio-map.json"
+            merge = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "designer" / "motion" / "scripts" / "align_lyrics.py"),
+                    "--file",
+                    str(ttml),
+                    "--skip-lookup",
+                    "--merge-into",
+                    str(amap_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(merge.returncode, 0, merge.stderr + merge.stdout)
+            merged = json.loads(amap_path.read_text(encoding="utf-8"))
+            missing = merged.get("untranscribed_vocals") or []
+            times = [float(item["t"] if isinstance(item, dict) else item) for item in missing]
+            self.assertTrue(any(abs(t - 0.90) <= 0.08 for t in times), times)
+            self.assertTrue(any(abs(t - 2.10) <= 0.08 for t in times), times)
+            self.assertFalse(any(abs(t - 0.40) <= 0.05 for t in times), times)
+            self.assertFalse(any(abs(t - 1.50) <= 0.05 for t in times), times)
+            table = merged.get("event_table") or []
+            self.assertTrue(any(row.get("type") == "untranscribed-vocal" for row in table))
 
 
 def parse_args() -> argparse.Namespace:

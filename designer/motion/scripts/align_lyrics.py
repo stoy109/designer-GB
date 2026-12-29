@@ -1006,6 +1006,15 @@ def main() -> None:
             amap = json.load(f)
         amap["lyrics_meta"] = result.get("lyrics_meta")
         amap["lyrics"] = result.get("lyrics")
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        try:
+            import analyze_audio as analyze_mod  # noqa: E402
+
+            analyze_mod.refresh_kinetic_events(amap)
+        except Exception as e:  # noqa: BLE001 — lyric merge must still succeed
+            print(f"note: event table refresh skipped ({e})")
         with open(args.merge_into, "w", encoding="utf-8") as f:
             json.dump(amap, f, separators=(",", ":"), ensure_ascii=False)
         print(f"merged: {args.merge_into}")
