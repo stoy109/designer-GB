@@ -424,11 +424,31 @@ def significant_move(
     a1 = float(after.get("angle") or after.get("rotation") or 0.0)
     if abs(a1 - a0) >= ROTATE_DEG:
         return True
-    cam0 = str(before.get("camera") or before.get("framing") or "")
-    cam1 = str(after.get("camera") or after.get("framing") or "")
-    if cam0 and cam1 and cam0 != cam1:
-        return True
     return False
+
+
+def _bbox_area(item: dict[str, Any]) -> float:
+    box = _bbox(item)
+    return max(0.0, box[2]) * max(0.0, box[3])
+
+
+def primary_active(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not items:
+        return None
+    marked = [item for item in items if item.get("primary") or str(item.get("role") or "") in {"lyric", "hero", "subject"}]
+    pool = marked or items
+    return max(pool, key=_bbox_area)
+
+
+def framing_verified(
+    before_items: list[dict[str, Any]],
+    after_items: list[dict[str, Any]],
+    frame_w: float,
+    frame_h: float,
+) -> bool:
+    # A camera/framing label is not evidence. Require a measured bbox/scale change
+    # on the largest/primary active text or subject.
+    return significant_move(primary_active(before_items), primary_active(after_items), frame_w, frame_h)
 
 
 def scene_changed(m: dict[str, float]) -> bool:
@@ -497,13 +517,9 @@ def check_hit_moves(
         after_s = manifest_at(manifest, frame + 1, "strings") or manifest_at(manifest, frame, "strings")
         before_u = manifest_at(manifest, max(0, frame - 1), "subjects")
         after_u = manifest_at(manifest, frame + 1, "subjects") or manifest_at(manifest, frame, "subjects")
-        text_moved = significant_move(before_s[0] if before_s else None, after_s[0] if after_s else None, frame_w, frame_h)
-        sub_moved = significant_move(before_u[0] if before_u else None, after_u[0] if after_u else None, frame_w, frame_h)
-        cam_before = str((manifest_at(manifest, max(0, frame - 1), "camera") or [{}])[0].get("framing") or manifest.get("camera") or "")
-        cam_after_items = manifest_at(manifest, frame + 1, "camera") or manifest_at(manifest, frame, "camera")
-        cam_after = str((cam_after_items[0].get("framing") if cam_after_items else "") or "")
-        camera_changed = bool(cam_before and cam_after and cam_before != cam_after)
-        if not (text_moved or sub_moved or camera_changed):
+        text_moved = framing_verified(before_s, after_s, frame_w, frame_h)
+        sub_moved = framing_verified(before_u, after_u, frame_w, frame_h)
+        if not (text_moved or sub_moved):
             misses.append({"t": t, "type": "background_only_hit", "tier": event.get("tier"), "event": event.get("type")})
     return misses
 

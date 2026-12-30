@@ -34,14 +34,14 @@ Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 pe
 5. **Pitch and register.** Drive height and weight from pitch contours and `register_shifts`.
 6. **Dropouts.** `micro_dropouts` or a stem going silent: strip or spotlight, then slam back. Keep motion if any stem plays.
 7. **Depth and loops.** Lightweight procedural camera. Volumetric backdrop at 1/4 resolution. Scrolling noise must be tileable. Repeating corridors share one lattice pitch `P`. Nearest props fade through a near-clip band instead of popping. Lyrics follow [lyrics.md](lyrics.md).
-8. **Preview.** Stills for every chapter plus motion-pair frames. Check crowding, palette, text overlap, missing CJK glyphs, safe margins, right-edge clipping, orphan wraps, karaoke-subtitle defaults, loop seams, and near-clip pops. Lyric videos: assigned keywords on screen, hold limits, camera-move share ≤ ~30% runtime, chorus restage, recurring subject, split-word punches fully on screen. Sample T4/T3 `events[]` within ±1 frame. Then run `../scripts/qa_sync.py`. After encode, `ffprobe` the MP4.
+8. **Preview.** Stills for every chapter plus motion-pair frames. Check crowding, palette, text overlap, missing CJK glyphs, safe margins, right-edge clipping, orphan wraps, karaoke-subtitle defaults, loop seams, and near-clip pops. Lyric videos: assigned keywords on screen, hold limits, camera-move share ≤ ~30% runtime, chorus restage, recurring subject, split-word punches fully on screen. Sample T4/T3 `events[]` within ±1 frame. Then run `../scripts/qa_sync.py`. After encode, `ffprobe` the MP4. Verify exported audio against the master by correlating windows at the start, middle, and end.
 
 ## Lyric-driven staging
 
 Chapter mood is the backdrop, not the storyboard.
 
 1. **Beat sheet.** For each lyric line, assign a visual beat for concrete nouns, verbs, and emotions. Then apply every `events[]` row. TTML times the sung line; it is not the full vocal map.
-2. **Cuts beat effects.** Chop, stutter, fill, or untranscribed-vocal hits change composition. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate, or the camera framing must change. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
+2. **Cuts beat effects.** Chop, stutter, fill, or untranscribed-vocal hits change composition. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate. A camera framing label does not count unless the measured bbox or scale of that text or subject changes. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
 3. **Hold limit.** No scene or camera hold longer than ~8–10 s or 2 lyric lines. High energy: ~4 s. Topic change means picture change.
 4. **Subject.** A recurring procedural subject performs lyric actions. Empty fly-throughs are not enough.
 5. **Camera grammar.** close-up, orbit, crane/tilt, whip or match cut, static hold, push. No single move over ~30% of runtime.
@@ -49,6 +49,18 @@ Chapter mood is the backdrop, not the storyboard.
 7. **Repeated chorus.** Reuse motifs, vary staging.
 
 Unintelligible chops get an abstract glyph, waveform slice, mouth/face cut, or scramble text. No invented words.
+
+## Foreground motion
+
+Design motion separately from the storyboard. For each T3/T4 beat, name what the lyric or subject does (pull, catch, turn, recoil, release), its destination, and what carries into the next beat. Plan the approach backwards so contact lands on the cue frame. On T3/T4 the lyric itself or the main subject changes position, scale, or pose; a camera move alone does not count.
+After impact, let the readable word keep gliding; the next accent redirects that travel instead of restarting from rest. Give loose parts one delayed follow-through. Use finite decay, no stacked springs or periodic camera wobble.
+For connected camera moves within a shot, sum additive moves: start the next move at 65–84% of the previous move's duration (curve about cubic-bezier(0.42, 0, 0.4–0.58, 1)), using [../scripts/mograph_kit.tsx](../scripts/mograph_kit.tsx). Do not overlap across hard cuts or into a silence hold.
+Check a short moving preview with sound: hide secondary effects and confirm the lead changes pose between successive contacts. Compare motion metrics only at the same sampling fps; a moving background can hide a still subject. Vary direction, force, and recovery across related hits. A repeating layout is acceptable only where the music itself repeats.
+
+## Narrative, revisions, and reference study
+
+Beat sheet: for each section write before → after | action → response | what the lyric does | framing | exit cue and carried element. Replace any action that could fit every line. If two choruses could be swapped without changing the story, give the later one a consequence of the earlier one. Carry direction or one element across each handoff. Different singers get distinct behavior. Derive palette from the source story or supplied art. A story-supported motif may connect scenes while the setting changes.
+Revisions: keep the approved master, save a new version, and change only the requested layer. Keep action, camera, and type on one absolute song clock; never restart a performance because the camera cut. Compare cuts with [../scripts/compare_phrases.py](../scripts/compare_phrases.py). Establish a wide shot, then cut closer only for a changed expression, reply, or detail; keep eyelines consistent. Reference study: use 2 fps sheets for structure and 6 fps for transitions; record what moves, duration, curve, order, and carry-over as concrete rules.
 
 ## HyperFrames
 
@@ -79,3 +91,5 @@ Inspect the connected MCP server. Clip markers for beats. Timeline guides for se
 ## Remotion
 
 Use frame markers from `export_cues.py --format remotion --fps <n>`. Check sync at the first line, a mid chorus, and the last line.
+
+Crossfade: keep the outgoing scene opaque underneath while the incoming scene above fades in; fading both reveals the background. Animated slide wrappers stay transparent until they cover the frame. For shake overscan, scale an inner wrapper with a centered origin; inset on AbsoluteFill only shifts it because its size is 100%. If `<Audio>` fails to reach localhost when rendering headless, render video only and mux the master: `ffmpeg -i video.mp4 -i master.wav -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart final.mp4`. Derive per-frame amplitude from audio-map `energy_curve` when needed, and show waveforms only when the brief asks. Strip leftover text from any licensed asset extracted from a reference.
