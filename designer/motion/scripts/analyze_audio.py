@@ -336,7 +336,7 @@ def label_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
             sec["label"] = "bridge"
         else:
             sec["label"] = "verse"
-    return sections
+    return kinetic.annotate_section_energy_levels(sections)
 
 
 def pad_curve(vals: list[float], n: int) -> list[float]:
@@ -790,6 +790,16 @@ def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
     )
     amap["fills"] = fills
     amap["drum_bursts"] = fills
+    duration = float((amap.get("source") or {}).get("duration_s") or 0.0)
+    cover = kinetic.fill_coverage_report(fills, duration)
+    analysis = amap.setdefault("analysis", {})
+    analysis["fill_cover_s"] = cover["fill_cover_s"]
+    analysis["fill_cover_frac"] = cover["fill_cover_frac"]
+    analysis["fill_cover_warn"] = cover["fill_cover_warn"]
+    if cover["fill_cover_warn"]:
+        analysis["fill_cover_warning"] = (
+            "fills cover more than 30% of the song; re-check groove vs fill labels before rendering"
+        )
     mix_rms = rms_series(y, sr, GAP_HZ)
     next_candidates = [float(t) for t in (amap.get("onsets") or [])]
     next_candidates.extend(drum_onsets)
@@ -1843,6 +1853,13 @@ def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     bursts = amap.get("fills") or amap.get("drum_bursts") or []
     if bursts:
         print(f"fills: {len(bursts)}")
+    analysis = amap.get("analysis") or {}
+    if analysis.get("fill_cover_warn"):
+        print(
+            "warning: fills cover "
+            f"{analysis.get('fill_cover_frac')} of the song; "
+            "a loud groove is not a fill — re-check the event map before rendering"
+        )
     events = amap.get("events") or []
     if events:
         print(f"events: {len(events)}")

@@ -176,6 +176,89 @@ class KineticUnitTests(unittest.TestCase):
         fills = kinetic.detect_fills(hits, beats, downbeats)
         self.assertEqual(fills, [])
 
+    def test_steady_eighth_groove_yields_no_fills(self) -> None:
+        import kinetic
+
+        bpm = 176.0
+        beat = 60.0 / bpm
+        eighth = beat / 2.0
+        beats = [i * beat for i in range(80)]
+        downbeats = [i * 4.0 * beat for i in range(20)]
+        hits = []
+        t = 0.0
+        i = 0
+        while t < 16.0:
+            hits.append({"t": round(t, 3), "cls": "kick" if i % 2 == 0 else "snare", "strength": 0.8})
+            t += eighth
+            i += 1
+        fills = kinetic.detect_fills(hits, beats, downbeats)
+        self.assertEqual(fills, [])
+
+        # A quieter intro followed by the same loud groove must not chain a fill.
+        intro = [{"t": round(i * beat, 3), "cls": "kick", "strength": 0.6} for i in range(8)]
+        loud = []
+        t = 8.0 * beat
+        i = 0
+        while t < 20.0:
+            loud.append({"t": round(t, 3), "cls": "kick" if i % 2 == 0 else "snare", "strength": 0.85})
+            t += eighth
+            i += 1
+        chained = kinetic.detect_fills(intro + loud, beats, downbeats)
+        long = [item for item in chained if float(item.get("duration_s") or 0) > 1.3]
+        self.assertEqual(long, [], chained)
+
+    def test_one_bar_tom_fill_is_detected(self) -> None:
+        import kinetic
+
+        beats = [i * 0.4 for i in range(40)]
+        downbeats = [i * 1.6 for i in range(10)]
+        hits = []
+        t = 0.0
+        while t < 12.0:
+            hits.append({"t": round(t, 3), "cls": "kick", "strength": 0.7})
+            t += 0.4
+        for i in range(8):
+            hits.append({"t": round(6.4 + i * 0.2, 3), "cls": "tom", "strength": 0.9})
+        hits.sort(key=lambda h: h["t"])
+        fills = kinetic.detect_fills(hits, beats, downbeats)
+        covering = [
+            item
+            for item in fills
+            if float(item["start"]) <= 6.5 and float(item["end"]) >= 7.6
+        ]
+        self.assertEqual(len(covering), 1, fills)
+        self.assertLessEqual(float(covering[0]["duration_s"]), 4.05)
+        self.assertGreaterEqual(int(covering[0]["count"]), 6)
+
+    def test_calm_fill_hits_are_t2_accents(self) -> None:
+        import kinetic
+
+        amap = {
+            "sections": [
+                {"start": 0.0, "end": 8.0, "label": "verse", "energy": 0.3, "energy_level": "calm"}
+            ],
+            "beats": [i * 0.4 for i in range(24)],
+            "downbeats": [i * 1.6 for i in range(6)],
+            "fills": [
+                {
+                    "start": 3.2,
+                    "end": 4.6,
+                    "start_s": 3.2,
+                    "end_s": 4.6,
+                    "duration_s": 1.4,
+                    "hits": [3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4, 4.6],
+                    "kind": "fill",
+                    "release_s": 4.8,
+                    "release_kind": "payoff",
+                }
+            ],
+        }
+        events = kinetic.build_events(amap)
+        fill_hits = [e for e in events if e.get("type") == "fill_hit"]
+        self.assertTrue(fill_hits)
+        self.assertTrue(all(int(e.get("tier") or 0) == 2 for e in fill_hits), fill_hits)
+        self.assertEqual(amap["sections"][0]["energy_level"], "calm")
+
     def test_release_uses_downbeat_at_or_after_last_hit_with_tolerance(self) -> None:
         import kinetic
 
@@ -459,6 +542,52 @@ class QaSyncTests(unittest.TestCase):
         types = {m["type"] for m in report["misses"]}
         self.assertIn("buildup_ramp", types)
         self.assertIn("early_drop_t4", types)
+
+    def test_slow_drift_is_low_motion_not_identical_freeze(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        fps = 30.0
+        n = 45
+        frames = np.zeros((n, qa_sync.H, qa_sync.W), dtype=np.float32)
+        for i in range(n):
+            frames[i] = 40.0 + 0.45 * i  # slow drift: above identical, below STATIC_MAD
+        amap = {"events": [], "fills": [], "gaps": [], "audio_gaps": [], "buildups": [], "beats": [i * 0.5 for i in range(8)]}
+        report = qa_sync.qa_map(frames, amap, fps)
+        types = {m["type"] for m in report["misses"]}
+        self.assertIn("low_motion", types)
+        self.assertNotIn("freeze", types)
+
+        frozen = np.full((n, qa_sync.H, qa_sync.W), 40, dtype=np.float32)
+        frozen_report = qa_sync.qa_map(frozen, amap, fps)
+        frozen_types = {m["type"] for m in frozen_report["misses"]}
+        self.assertIn("freeze", frozen_types)
+
+    def test_cut_spam_and_short_shots_fail_outside_bursts(self) -> None:
+        import numpy as np
+        import qa_sync
+
+        fps = 30.0
+        n = 90
+        frames = np.full((n, qa_sync.H, qa_sync.W), 20, dtype=np.float32)
+        # composition jump every 4 frames (~0.13s) across a mid-energy section
+        for i in range(0, n, 4):
+            frames[i:] = 30 + (i * 7) % 180
+            frames[i:, 10:40, 10:50] = 220 if (i // 4) % 2 == 0 else 40
+            frames[i:, 50:80, 90:150] = 40 if (i // 4) % 2 == 0 else 220
+        amap = {
+            "events": [],
+            "fills": [],
+            "gaps": [],
+            "audio_gaps": [],
+            "buildups": [],
+            "beats": [i * 0.34 for i in range(20)],
+            "downbeats": [i * 1.36 for i in range(6)],
+            "sections": [{"start": 0.0, "end": 3.0, "label": "verse", "energy": 0.4, "energy_level": "mid"}],
+        }
+        report = qa_sync.qa_map(frames, amap, fps)
+        types = {m["type"] for m in report["misses"]}
+        self.assertTrue({"strobe", "short_shot", "cut_density"} & types, report["misses"])
 
     def test_lyric_syllable_must_be_readable_at_event(self) -> None:
         import numpy as np
