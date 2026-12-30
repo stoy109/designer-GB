@@ -72,6 +72,39 @@ CircleSize:4
 256,192,800,8,0,1400
 """
 
+SLIDER_OSU = """osu file format v14
+
+[General]
+AudioFilename: audio.wav
+Mode: 0
+
+[Metadata]
+Title:Test Song
+Artist:Test Artist
+Version:Insane
+
+[Difficulty]
+CircleSize:4
+SliderMultiplier:1.4
+
+[TimingPoints]
+0,500,4,1,0,80,1,0
+2000,-50,4,1,0,80,0,0
+3000,500,4,1,0,80,1,0
+
+[HitObjects]
+64,192,1000,6,4,L|200:192,2,140
+128,192,2500,2,8,L|220:192,1,140
+256,192,3500,2,0,L|240:192,1,140
+"""
+
+OSB_TEXT = """[Events]
+Sprite,Background,Centre,"bg.jpg",320,240
+ S,0,1000,1500,1,1.4
+ S,0,2000,2500,1.4,0.8
+ M,0,2600,2800,320,240,400,240
+"""
+
 MANIA_OSU = """osu file format v14
 
 [General]
@@ -166,6 +199,71 @@ class OsuParserTests(unittest.TestCase):
             self.assertEqual(len(charts), 1)
             self.assertEqual(audio_name, "audio.wav")
             self.assertGreater(len(audio_bytes), 44)
+
+    def test_slider_duration_uses_multiplier_and_resets_sv(self) -> None:
+        import osu_charts
+
+        chart = osu_charts.parse_osu_text(SLIDER_OSU, filename="slider.osu")
+        self.assertAlmostEqual(float(chart["slider_multiplier"]), 1.4, places=3)
+        sliders = [obj for obj in chart["hit_objects"] if obj.get("slider")]
+        self.assertEqual(len(sliders), 3)
+        first_end = osu_charts.object_end_s(sliders[0], chart)
+        second_end = osu_charts.object_end_s(sliders[1], chart)
+        third_end = osu_charts.object_end_s(sliders[2], chart)
+        # 140 / (1.4 * 100 * 1) * 500ms * 2 slides = 1.0s, start 1.0s → 2.0s
+        self.assertAlmostEqual(first_end, 2.0, places=3)
+        # SV 2 from 2.0s: 140 / (1.4 * 100 * 2) * 500ms * 1 = 0.25s, start 2.5s → 2.75s
+        self.assertAlmostEqual(second_end, 2.75, places=3)
+        # Uninherited point at 3.0s resets SV to 1: 140 / (1.4 * 100 * 1) * 500ms = 0.5s
+        self.assertAlmostEqual(third_end, 4.0, places=3)
+        # Ignoring SliderMultiplier would have ended the first slider at 2.4s.
+        ignored = (140.0 / (100.0 * 1.0)) * 0.5 * 2
+        self.assertAlmostEqual(1.0 + ignored, 2.4, places=3)
+
+    def test_chart_cues_slider_edges_combo_hitsound_and_osb(self) -> None:
+        import osu_charts
+
+        chart = osu_charts.parse_osu_text(SLIDER_OSU, filename="slider.osu")
+        chart["storyboard_cues"] = osu_charts.parse_storyboard_cues(OSB_TEXT)
+        cues = osu_charts.chart_cues_from_parsed(chart)
+        types = [c["type"] for c in cues]
+        self.assertIn("slider_head", types)
+        self.assertIn("slider_reversal", types)
+        self.assertIn("slider_tail", types)
+        self.assertIn("new_combo", types)
+        heads = [c for c in cues if c["type"] == "slider_head"]
+        reversals = [c for c in cues if c["type"] == "slider_reversal"]
+        tails = [c for c in cues if c["type"] == "slider_tail"]
+        self.assertAlmostEqual(float(heads[0]["t"]), 1.0, places=3)
+        self.assertAlmostEqual(float(reversals[0]["t"]), 1.5, places=3)
+        self.assertAlmostEqual(float(tails[0]["t"]), 2.0, places=3)
+        self.assertEqual(heads[0]["weight"], "heavy")
+        clap_heads = [c for c in heads if abs(float(c["t"]) - 2.5) < 1e-6]
+        self.assertEqual(clap_heads[0]["weight"], "light")
+        story = [c for c in cues if c["type"] == "storyboard_camera"]
+        hints = {c["hint"] for c in story}
+        self.assertIn("tight_crop", hints)
+        self.assertIn("reveal", hints)
+        self.assertIn("pan", hints)
+        events = osu_charts.chart_events_from_parsed(chart)
+        event_types = {e["type"] for e in events}
+        self.assertNotIn("slider_tail", event_types)
+        self.assertNotIn("storyboard_camera", event_types)
+
+    def test_osz_reads_osb_camera_hints(self) -> None:
+        import osu_charts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            osz = Path(tmp) / "slider.osz"
+            wav = Path(tmp) / "audio.wav"
+            write_wav(wav, click_track(2.0, [0.2, 0.6, 1.0]))
+            with zipfile.ZipFile(osz, "w") as zf:
+                zf.writestr("slider.osu", SLIDER_OSU)
+                zf.writestr("slider.osb", OSB_TEXT)
+                zf.write(wav, "audio.wav")
+            charts, _audio_name, _audio_bytes = osu_charts.load_osz_charts(str(osz))
+            cues = osu_charts.merge_chart_cues(charts)
+            self.assertTrue(any(c.get("type") == "storyboard_camera" for c in cues), cues)
 
 
 class AlignmentTests(unittest.TestCase):
@@ -289,6 +387,72 @@ class LabelAndMoveQaTests(unittest.TestCase):
         moved["strings"][0]["end_frame"] = 15
         report_ok = qa_sync.check_hit_moves(moved, amap, 30.0)
         self.assertEqual(report_ok, [])
+
+    def test_camera_label_change_is_not_a_hit_when_bboxes_stay_fixed(self) -> None:
+        import qa_sync
+
+        amap = {
+            "events": [{"t": 0.50, "type": "fill_hit", "tier": 3}],
+            "fills": [],
+            "gaps": [],
+            "audio_gaps": [],
+            "buildups": [],
+        }
+        labeled = {
+            "frame_w": 1920,
+            "frame_h": 1080,
+            "strings": [
+                {"text": "hold", "role": "lyric", "start_frame": 0, "end_frame": 29, "bbox": [400, 400, 600, 100], "opacity": 1, "size": 64, "camera": "wide"}
+            ],
+            "subjects": [
+                {"start_frame": 0, "end_frame": 14, "bbox": [800, 200, 300, 500], "angle": 0, "camera": "wide", "framing": "wide"},
+                {"start_frame": 15, "end_frame": 29, "bbox": [800, 200, 300, 500], "angle": 0, "camera": "close", "framing": "close"},
+            ],
+            "camera": [
+                {"start_frame": 0, "end_frame": 14, "framing": "wide"},
+                {"start_frame": 15, "end_frame": 29, "framing": "close"},
+            ],
+        }
+        misses = qa_sync.check_hit_moves(labeled, amap, 30.0)
+        self.assertTrue(any(m["type"] == "background_only_hit" for m in misses), misses)
+
+        scaled = json.loads(json.dumps(labeled))
+        scaled["subjects"][1]["bbox"] = [700, 120, 480, 760]
+        self.assertEqual(qa_sync.check_hit_moves(scaled, amap, 30.0), [])
+
+    def test_primary_text_and_subject_are_the_largest_active_ones(self) -> None:
+        import qa_sync
+
+        amap = {
+            "events": [{"t": 0.50, "type": "fill_hit", "tier": 3}],
+            "fills": [],
+            "gaps": [],
+            "audio_gaps": [],
+            "buildups": [],
+        }
+        manifest = {
+            "frame_w": 1920,
+            "frame_h": 1080,
+            "strings": [
+                {"text": "tiny", "role": "lyric", "start_frame": 0, "end_frame": 14, "bbox": [20, 20, 80, 30], "opacity": 1, "size": 18},
+                {"text": "tiny", "role": "lyric", "start_frame": 15, "end_frame": 29, "bbox": [200, 80, 80, 30], "opacity": 1, "size": 18},
+                {"text": "hold", "role": "lyric", "start_frame": 0, "end_frame": 29, "bbox": [400, 400, 700, 140], "opacity": 1, "size": 72},
+            ],
+            "subjects": [
+                {"start_frame": 0, "end_frame": 29, "bbox": [800, 200, 420, 620], "angle": 0},
+                {"start_frame": 0, "end_frame": 14, "bbox": [40, 40, 60, 60], "angle": 0},
+                {"start_frame": 15, "end_frame": 29, "bbox": [90, 90, 60, 60], "angle": 0},
+            ],
+        }
+        misses = qa_sync.check_hit_moves(manifest, amap, 30.0)
+        self.assertTrue(any(m["type"] == "background_only_hit" for m in misses), misses)
+
+        moved = json.loads(json.dumps(manifest))
+        moved["strings"][2]["end_frame"] = 14
+        moved["strings"].append(
+            {"text": "hold", "role": "lyric", "start_frame": 15, "end_frame": 29, "bbox": [80, 120, 700, 140], "opacity": 1, "size": 72}
+        )
+        self.assertEqual(qa_sync.check_hit_moves(moved, amap, 30.0), [])
 
     def test_allowed_lyric_and_credit_pass_manifest(self) -> None:
         import qa_sync

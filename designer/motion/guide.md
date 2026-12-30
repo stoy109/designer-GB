@@ -35,6 +35,9 @@ Scripts live in `scripts/`. Run them via CLI. Do not read script bodies into con
 | Per-line and per-word synced lyrics | [references/lyrics.md](references/lyrics.md) + run `scripts/align_lyrics.py` (TTML / richsync first, line-synced LRC next, plain last) |
 | Mobile (Android Compose / native) | [../android-compose/guide.md](../android-compose/guide.md) |
 | 3D scene, Blender animation, or interactive 3D | [../3d/guide.md](../3d/guide.md) |
+| Characters, multi-part props, or letter scenes | [references/scene-craft.md](references/scene-craft.md) only when needed |
+
+Optional review tools: `scripts/check_anchors.py`, `scripts/compare_phrases.py`.
 
 iOS and other native UI follow the same universal rules in this file. Do not duplicate mobile recipes here.
 

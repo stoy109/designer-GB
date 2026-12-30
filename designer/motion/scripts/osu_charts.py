@@ -32,6 +32,9 @@ MIN_ALIGN_CONFIDENCE = 0.42
 MIN_CONFIRM_RATIO = 0.18
 MODE_NAME = {0: "osu", 1: "taiko", 2: "fruits", 3: "mania"}
 AUDIO_EXTS = (".mp3", ".ogg", ".wav", ".flac", ".m4a")
+DEFAULT_SLIDER_MULTIPLIER = 1.4
+SV_MIN = 0.1
+SV_MAX = 10.0
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -275,12 +278,16 @@ def parse_osu_text(text: str, filename: str = "") -> dict[str, Any]:
     difficulty: dict[str, str] = {}
     timing: list[dict[str, Any]] = []
     objects: list[dict[str, Any]] = []
+    events_lines: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("//"):
             continue
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1]
+            continue
+        if section == "Events":
+            events_lines.append(raw.rstrip("\n"))
             continue
         if section in {"General", "Metadata", "Difficulty", "Editor"} and ":" in line:
             key, value = line.split(":", 1)
@@ -338,6 +345,13 @@ def parse_osu_text(text: str, filename: str = "") -> dict[str, Any]:
             )
     mode = int(general.get("Mode") or 0)
     keys = int(float(difficulty.get("CircleSize") or 4))
+    try:
+        slider_multiplier = float(difficulty.get("SliderMultiplier") or DEFAULT_SLIDER_MULTIPLIER)
+    except ValueError:
+        slider_multiplier = DEFAULT_SLIDER_MULTIPLIER
+    if slider_multiplier <= 0:
+        slider_multiplier = DEFAULT_SLIDER_MULTIPLIER
+    storyboard_cues = parse_storyboard_cues("\n".join(events_lines))
     return {
         "file": filename,
         "mode": mode,
@@ -349,8 +363,10 @@ def parse_osu_text(text: str, filename: str = "") -> dict[str, Any]:
         "artist_unicode": metadata.get("ArtistUnicode") or "",
         "version": metadata.get("Version") or "",
         "keys": keys,
+        "slider_multiplier": slider_multiplier,
         "timing": timing,
         "hit_objects": objects,
+        "storyboard_cues": storyboard_cues,
     }
 
 
@@ -364,8 +380,12 @@ def _slider_velocity_at(timing: list[dict[str, Any]], t: float) -> float:
     for point in timing:
         if float(point["t"]) - 1e-6 > t:
             break
-        if not point.get("uninherited") and float(point.get("beat_length_ms") or 0) < 0:
-            sv = max(0.1, -100.0 / float(point["beat_length_ms"]))
+        if point.get("uninherited"):
+            sv = 1.0
+            continue
+        beat_length = float(point.get("beat_length_ms") or 0)
+        if beat_length < 0:
+            sv = min(SV_MAX, max(SV_MIN, -100.0 / beat_length))
     return sv
 
 
@@ -398,11 +418,165 @@ def object_end_s(obj: dict[str, Any], chart: dict[str, Any]) -> float:
             length = float(extra[2])
         except ValueError:
             return t
-        beat = _beat_length_at(chart.get("timing") or [], t)
-        sv = _slider_velocity_at(chart.get("timing") or [], t)
-        duration = (length / (100.0 * sv)) * (beat / 1000.0) * slides
+        duration = slider_duration_s(chart, t, length, slides)
         return t + max(0.0, duration)
     return t
+
+
+def slider_multiplier_of(chart: dict[str, Any]) -> float:
+    try:
+        value = float(chart.get("slider_multiplier") or DEFAULT_SLIDER_MULTIPLIER)
+    except (TypeError, ValueError):
+        value = DEFAULT_SLIDER_MULTIPLIER
+    return value if value > 0 else DEFAULT_SLIDER_MULTIPLIER
+
+
+def slider_duration_s(chart: dict[str, Any], t: float, length: float, slides: int) -> float:
+    # pixelLength / (SliderMultiplier * 100 * SV) * beatLength * slides
+    beat = _beat_length_at(chart.get("timing") or [], t)
+    sv = _slider_velocity_at(chart.get("timing") or [], t)
+    multiplier = slider_multiplier_of(chart)
+    slides = max(1, int(slides))
+    return (float(length) / (100.0 * multiplier * sv)) * (beat / 1000.0) * slides
+
+
+def hitsound_weight(mask: int) -> dict[str, Any]:
+    bits = int(mask or 0)
+    finish = bool(bits & 4)
+    clap = bool(bits & 8)
+    whistle = bool(bits & 2)
+    if finish:
+        weight = "heavy"
+        recovery = "long"
+    elif clap or whistle:
+        weight = "light"
+        recovery = "short"
+    else:
+        weight = "medium"
+        recovery = "medium"
+    return {
+        "mask": bits,
+        "finish": finish,
+        "clap": clap,
+        "whistle": whistle,
+        "weight": weight,
+        "recovery": recovery,
+    }
+
+
+def parse_storyboard_cues(text: str) -> list[dict[str, Any]]:
+    cues: list[dict[str, Any]] = []
+    if not text:
+        return cues
+    cmd_re = re.compile(r"^\s*_?(S|M|MX|MY|V|R|F)\s*,", re.IGNORECASE)
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("//") or not cmd_re.match(line):
+            continue
+        parts = [p.strip() for p in line.lstrip("_").split(",")]
+        if len(parts) < 4:
+            continue
+        kind = parts[0].upper()
+        try:
+            start_ms = float(parts[2])
+            end_ms = float(parts[3]) if parts[3] else start_ms
+        except ValueError:
+            continue
+        hint = "camera"
+        if kind == "S" and len(parts) >= 5:
+            try:
+                start_scale = float(parts[4])
+                end_scale = float(parts[5]) if len(parts) > 5 and parts[5] else start_scale
+            except ValueError:
+                start_scale = end_scale = 1.0
+            if end_scale > start_scale + 1e-6:
+                hint = "tight_crop"
+            elif end_scale < start_scale - 1e-6:
+                hint = "reveal"
+            else:
+                hint = "scale_hold"
+        elif kind == "V" and len(parts) >= 6:
+            try:
+                sx, sy = float(parts[4]), float(parts[5])
+                ex = float(parts[6]) if len(parts) > 6 and parts[6] else sx
+                ey = float(parts[7]) if len(parts) > 7 and parts[7] else sy
+            except ValueError:
+                sx = sy = ex = ey = 1.0
+            if (ex + ey) > (sx + sy) + 1e-6:
+                hint = "tight_crop"
+            elif (ex + ey) < (sx + sy) - 1e-6:
+                hint = "reveal"
+            else:
+                hint = "scale_hold"
+        elif kind in {"M", "MX", "MY"}:
+            hint = "pan"
+        elif kind == "R":
+            hint = "roll"
+        elif kind == "F":
+            hint = "fade"
+        cues.append(
+            {
+                "t": round(start_ms / 1000.0, 3),
+                "end": round(end_ms / 1000.0, 3),
+                "type": "storyboard_camera",
+                "hint": hint,
+                "command": kind,
+            }
+        )
+    cues.sort(key=lambda c: (float(c["t"]), str(c.get("hint"))))
+    return cues
+
+
+def chart_cues_from_parsed(chart: dict[str, Any]) -> list[dict[str, Any]]:
+    cues: list[dict[str, Any]] = []
+    mode_name = str(chart.get("mode_name") or MODE_NAME.get(int(chart.get("mode") or 0), "osu"))
+    for obj in chart.get("hit_objects") or []:
+        t = float(obj["t"])
+        sound = hitsound_weight(int(obj.get("hit_sound") or 0))
+        base = {
+            "mode": mode_name,
+            "hitsound": sound["mask"],
+            "weight": sound["weight"],
+            "recovery": sound["recovery"],
+        }
+        if obj.get("new_combo"):
+            cues.append({"t": round(t, 3), "type": "new_combo", "hint": "phrase_start", **base})
+        if obj.get("slider"):
+            extra = list(obj.get("extra") or [])
+            try:
+                slides = max(1, int(float(extra[1])))
+                length = float(extra[2])
+            except (IndexError, ValueError):
+                slides, length = 1, 0.0
+            span = slider_duration_s(chart, t, length, 1) if length else 0.0
+            for i in range(slides + 1):
+                edge_t = t + i * span
+                if i == 0:
+                    edge_type, hint = "slider_head", "travel_start"
+                elif i == slides:
+                    edge_type, hint = "slider_tail", "gesture_end"
+                else:
+                    edge_type, hint = "slider_reversal", "redirect"
+                cues.append({"t": round(edge_t, 3), "type": edge_type, "hint": hint, **base})
+            continue
+        if obj.get("spinner") or obj.get("hold"):
+            end = object_end_s(obj, chart)
+            cues.append(
+                {
+                    "t": round(t, 3),
+                    "end": round(end, 3),
+                    "type": "hold_start",
+                    "hint": "hold",
+                    **base,
+                }
+            )
+            cues.append({"t": round(end, 3), "type": "hold_end" if obj.get("hold") else "spinner_end", "hint": "release", **base})
+            continue
+        cues.append({"t": round(t, 3), "type": "hit", "hint": "onset", **base})
+    for cue in chart.get("storyboard_cues") or []:
+        cues.append(dict(cue))
+    cues.sort(key=lambda c: (float(c["t"]), str(c.get("type"))))
+    return cues
 
 
 def kiai_spans(timing: list[dict[str, Any]]) -> list[tuple[float, float | None]]:
@@ -567,6 +741,21 @@ def merge_chart_events(charts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
+def merge_chart_cues(charts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen_story: set[tuple[Any, ...]] = set()
+    for chart in pick_difficulties(charts):
+        for cue in chart_cues_from_parsed(chart):
+            if cue.get("type") == "storyboard_camera":
+                key = (round(float(cue["t"]), 3), cue.get("hint"), cue.get("command"), cue.get("end"))
+                if key in seen_story:
+                    continue
+                seen_story.add(key)
+            merged.append(cue)
+    merged.sort(key=lambda e: (float(e["t"]), str(e.get("type"))))
+    return merged
+
+
 def load_osz_charts(path: str) -> tuple[list[dict[str, Any]], str, bytes]:
     charts: list[dict[str, Any]] = []
     audio_name = ""
@@ -577,6 +766,14 @@ def load_osz_charts(path: str) -> tuple[list[dict[str, Any]], str, bytes]:
         for name in osu_names:
             text = zf.read(name).decode("utf-8", "replace")
             charts.append(parse_osu_text(text, filename=os.path.basename(name)))
+        osb_cues: list[dict[str, Any]] = []
+        for name in names:
+            if name.lower().endswith(".osb"):
+                osb_cues.extend(parse_storyboard_cues(zf.read(name).decode("utf-8", "replace")))
+        if osb_cues:
+            for chart in charts:
+                existing = list(chart.get("storyboard_cues") or [])
+                chart["storyboard_cues"] = existing + osb_cues
         preferred = ""
         for chart in charts:
             if chart.get("audio_filename"):
@@ -859,6 +1056,7 @@ def attach_osu_charts(
             return info
         info["modes"] = sorted({str(c.get("mode_name")) for c in charts})
         events = merge_chart_events(charts)
+        cues = merge_chart_cues(charts)
         if not audio_bytes:
             info["reason"] = "osz contained no audio"
             analysis["osu"] = info
@@ -870,6 +1068,7 @@ def attach_osu_charts(
         info["align"] = align
         duration = float((amap.get("source") or {}).get("duration_s") or (len(local_y) / float(sr)))
         shifted = shift_events(events, align, duration=duration)
+        shifted_cues = shift_events(cues, align, duration=duration)
         confirm = confirm_against_onsets(shifted, collect_onsets(amap))
         info["confirm"] = confirm
         if float(align.get("confidence") or 0) < MIN_ALIGN_CONFIDENCE:
@@ -877,16 +1076,20 @@ def attach_osu_charts(
             info["reason"] = "low alignment confidence"
             analysis["osu"] = info
             amap["osu_events"] = []
+            amap["chart_cues"] = []
             return info
         if confirm["total"] >= 12 and float(confirm["ratio"]) < MIN_CONFIRM_RATIO:
             info["rejected"] = True
             info["reason"] = "chart hits did not match detected onsets"
             analysis["osu"] = info
             amap["osu_events"] = []
+            amap["chart_cues"] = []
             return info
         amap["osu_events"] = shifted
+        amap["chart_cues"] = shifted_cues
         info["used"] = True
         info["n_events"] = len(shifted)
+        info["n_chart_cues"] = len(shifted_cues)
         analysis["osu"] = info
         return info
     finally:
@@ -921,6 +1124,7 @@ def main() -> None:
             ],
             "audio_filename": audio_name,
             "events": merge_chart_events(charts),
+            "chart_cues": merge_chart_cues(charts),
         }
     elif args.title or args.artist:
         chosen, meta = pick_beatmapset(args.title, args.artist, args.title_unicode, args.artist_unicode)
