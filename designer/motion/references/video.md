@@ -41,7 +41,7 @@ Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 pe
 Chapter mood is the backdrop, not the storyboard.
 
 1. **Beat sheet.** For each lyric line, assign a visual beat for concrete nouns, verbs, and emotions. Then apply every `events[]` row. TTML times the sung line; it is not the full vocal map.
-2. **Cuts beat effects.** Chop, stutter, fill, or untranscribed-vocal hits change composition. Sliding panels or recoloring inside one held frame fails. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails.
+2. **Cuts beat effects.** Chop, stutter, fill, or untranscribed-vocal hits change composition. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate, or the camera framing must change. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
 3. **Hold limit.** No scene or camera hold longer than ~8–10 s or 2 lyric lines. High energy: ~4 s. Topic change means picture change.
 4. **Subject.** A recurring procedural subject performs lyric actions. Empty fly-throughs are not enough.
 5. **Camera grammar.** close-up, orbit, crane/tilt, whip or match cut, static hold, push. No single move over ~30% of runtime.

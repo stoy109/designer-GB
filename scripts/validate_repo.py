@@ -256,6 +256,13 @@ def check_kinetic_sync() -> None:
         fail(f"kinetic sync tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
 
+def check_osu_charts() -> None:
+    script = ROOT / "scripts" / "test_osu_charts.py"
+    proc = run([sys.executable, str(script)])
+    if proc.returncode != 0:
+        fail(f"osu chart tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
+
+
 def check_qa_sync_self_test() -> None:
     script = ROOT / "designer" / "motion" / "scripts" / "qa_sync.py"
     proc = run([sys.executable, str(script), "--self-test"])
@@ -296,6 +303,7 @@ def main() -> int:
         ("export_cues smoke", check_export_cues),
         ("analyze_audio stems", check_analyze_audio_stems),
         ("kinetic sync", check_kinetic_sync),
+        ("osu charts", check_osu_charts),
         ("qa_sync self-test", check_qa_sync_self_test),
         ("blender_check self-test", check_blender_self_test),
     ]

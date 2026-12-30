@@ -6,8 +6,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Any
 
 W, H = 160, 90
@@ -17,6 +20,11 @@ STATIC_MAD = 1.2
 LYRIC_MIN_H = 8
 LYRIC_MIN_W = 10
 LYRIC_MIN_CONTRAST = 42.0
+GHOST_OPACITY = 0.35
+MOVE_FRAC = 0.12
+SCALE_FRAC = 0.25
+ROTATE_DEG = 10.0
+OCR_SAMPLE_LIMIT = 12
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -30,6 +38,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--audio-map", default="", help="audio-map.json")
     p.add_argument("--out", default="qa_report.json", help="qa_report.json path")
     p.add_argument("--fps", type=float, default=FPS_DEFAULT, help="decode fps")
+    p.add_argument("--text-manifest", default="", help="renderer text-manifest.json")
+    p.add_argument("--allow-text", action="append", default=[], help="extra allowed on-screen string")
+    p.add_argument("--skip-ocr", action="store_true", help="skip tesseract OCR spot-check")
     p.add_argument("--self-test", action="store_true", help="run synthetic hit/miss checks")
     return p.parse_args()
 
@@ -295,7 +306,270 @@ def ramp_ok(values: list[float]) -> bool:
     return steps >= 3 and values[-1] > values[0]
 
 
-def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
+def _norm_text(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip()).lower()
+
+
+def allowed_strings(amap: dict[str, Any], extra: list[str] | None = None) -> set[str]:
+    allowed: set[str] = set()
+    for line in amap.get("lyrics") or []:
+        for key in ("text", "translation", "roman", "romanization"):
+            val = str(line.get(key) or "").strip()
+            if val:
+                allowed.add(_norm_text(val))
+        for word in line.get("words") or []:
+            if isinstance(word, dict):
+                val = str(word.get("text") or "").strip()
+                if val:
+                    allowed.add(_norm_text(val))
+    meta = amap.get("lyrics_meta") or {}
+    for key in ("title", "artist", "credit", "end_card"):
+        val = str(meta.get(key) or "").strip()
+        if val:
+            allowed.add(_norm_text(val))
+    for item in extra or []:
+        if str(item).strip():
+            allowed.add(_norm_text(str(item)))
+    for item in amap.get("allowed_text") or []:
+        if str(item).strip():
+            allowed.add(_norm_text(str(item)))
+    return allowed
+
+
+def text_allowed(text: str, allowed: set[str]) -> bool:
+    needle = _norm_text(text)
+    if not needle:
+        return True
+    if needle in allowed:
+        return True
+    for item in allowed:
+        if needle in item or item in needle:
+            return True
+    tokens = [tok for tok in re.split(r"\s+", needle) if tok]
+    if tokens and all(any(tok in item or item in tok for item in allowed) for tok in tokens):
+        return True
+    return False
+
+
+def load_manifest(path: str) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        die("text manifest must be a JSON object")
+    return data
+
+
+def find_manifest(video: str, explicit: str) -> str:
+    if explicit:
+        return explicit
+    folder = os.path.dirname(os.path.abspath(video))
+    for name in ("text-manifest.json", "text_manifest.json"):
+        cand = os.path.join(folder, name)
+        if os.path.isfile(cand):
+            return cand
+    return ""
+
+
+def _bbox(item: dict[str, Any]) -> tuple[float, float, float, float]:
+    raw = item.get("bbox") or [0, 0, 0, 0]
+    if isinstance(raw, dict):
+        return (
+            float(raw.get("x") or 0),
+            float(raw.get("y") or 0),
+            float(raw.get("w") or raw.get("width") or 0),
+            float(raw.get("h") or raw.get("height") or 0),
+        )
+    vals = [float(x) for x in list(raw)[:4]]
+    while len(vals) < 4:
+        vals.append(0.0)
+    return vals[0], vals[1], vals[2], vals[3]
+
+
+def _center(box: tuple[float, float, float, float]) -> tuple[float, float]:
+    return box[0] + box[2] / 2.0, box[1] + box[3] / 2.0
+
+
+def _covers(item: dict[str, Any], frame: int) -> bool:
+    start = int(item.get("start_frame", item.get("frame", 0)) or 0)
+    end = int(item.get("end_frame", start) or start)
+    return start <= frame <= end
+
+
+def manifest_at(manifest: dict[str, Any], frame: int, key: str) -> list[dict[str, Any]]:
+    return [item for item in (manifest.get(key) or []) if isinstance(item, dict) and _covers(item, frame)]
+
+
+def significant_move(
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    frame_w: float,
+    frame_h: float,
+) -> bool:
+    if before is None or after is None:
+        return before is not after
+    b0 = _bbox(before)
+    b1 = _bbox(after)
+    c0 = _center(b0)
+    c1 = _center(b1)
+    dx = abs(c1[0] - c0[0]) / max(frame_w, 1.0)
+    dy = abs(c1[1] - c0[1]) / max(frame_h, 1.0)
+    if dx >= MOVE_FRAC or dy >= MOVE_FRAC:
+        return True
+    area0 = max(b0[2] * b0[3], 1e-6)
+    area1 = max(b1[2] * b1[3], 1e-6)
+    scale = (area1 / area0) ** 0.5
+    if abs(scale - 1.0) >= SCALE_FRAC:
+        return True
+    a0 = float(before.get("angle") or before.get("rotation") or 0.0)
+    a1 = float(after.get("angle") or after.get("rotation") or 0.0)
+    if abs(a1 - a0) >= ROTATE_DEG:
+        return True
+    cam0 = str(before.get("camera") or before.get("framing") or "")
+    cam1 = str(after.get("camera") or after.get("framing") or "")
+    if cam0 and cam1 and cam0 != cam1:
+        return True
+    return False
+
+
+def scene_changed(m: dict[str, float]) -> bool:
+    return float(m.get("hist") or 0) >= 0.35 or float(m.get("structure") or 0) >= max(0.12, 2.6 * float(m.get("structure_med") or 0))
+
+
+def check_text_manifest(
+    manifest: dict[str, Any],
+    amap: dict[str, Any],
+    extra_allowed: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    misses: list[dict[str, Any]] = []
+    allowed = allowed_strings(amap, extra_allowed)
+    strings = [item for item in (manifest.get("strings") or []) if isinstance(item, dict)]
+    lyric_sizes = [
+        float(item.get("size") or 0)
+        for item in strings
+        if str(item.get("role") or "lyric") in {"lyric", "translation", "roman", "romanization"}
+        and float(item.get("opacity") or 1) >= GHOST_OPACITY
+    ]
+    main_size = max(lyric_sizes) if lyric_sizes else 0.0
+    allow_ghost = bool(manifest.get("allow_ghost_lyrics") or amap.get("allow_ghost_lyrics"))
+    for item in strings:
+        text = str(item.get("text") or "")
+        role = str(item.get("role") or "")
+        opacity = float(item.get("opacity") if item.get("opacity") is not None else 1.0)
+        size = float(item.get("size") or 0.0)
+        start = int(item.get("start_frame") or 0)
+        if role in {"credit", "end_card", "end-card"} and text_allowed(text, allowed | {_norm_text(text)}):
+            continue
+        if not text_allowed(text, allowed) and role not in {"credit", "end_card", "end-card"}:
+            misses.append({"t": None, "type": "decorative_label", "text": text, "frame": start})
+            continue
+        if allow_ghost:
+            continue
+        lyricish = role in {"", "lyric", "translation", "roman", "romanization", "ghost"}
+        if lyricish and opacity < GHOST_OPACITY:
+            misses.append({"t": None, "type": "ghost_lyric", "text": text, "frame": start, "opacity": opacity})
+        elif lyricish and main_size > 0 and size > main_size + 1e-6 and opacity < 0.85:
+            misses.append({"t": None, "type": "ghost_lyric", "text": text, "frame": start, "size": size})
+    return misses
+
+
+def check_hit_moves(
+    manifest: dict[str, Any],
+    amap: dict[str, Any],
+    fps: float,
+) -> list[dict[str, Any]]:
+    misses: list[dict[str, Any]] = []
+    frame_w = float(manifest.get("frame_w") or manifest.get("width") or 1920)
+    frame_h = float(manifest.get("frame_h") or manifest.get("height") or 1080)
+    events = [e for e in (amap.get("events") or []) if int(e.get("tier") or 0) >= 3]
+    for fill in amap.get("fills") or []:
+        rel = fill.get("release_s")
+        if rel is not None:
+            events.append({"t": rel, "type": "fill_release", "tier": 4})
+    seen = set()
+    for event in events:
+        t = float(event["t"])
+        key = (round(t, 3), str(event.get("type")))
+        if key in seen:
+            continue
+        seen.add(key)
+        frame = int(round(t * fps))
+        before_s = manifest_at(manifest, max(0, frame - 1), "strings")
+        after_s = manifest_at(manifest, frame + 1, "strings") or manifest_at(manifest, frame, "strings")
+        before_u = manifest_at(manifest, max(0, frame - 1), "subjects")
+        after_u = manifest_at(manifest, frame + 1, "subjects") or manifest_at(manifest, frame, "subjects")
+        text_moved = significant_move(before_s[0] if before_s else None, after_s[0] if after_s else None, frame_w, frame_h)
+        sub_moved = significant_move(before_u[0] if before_u else None, after_u[0] if after_u else None, frame_w, frame_h)
+        cam_before = str((manifest_at(manifest, max(0, frame - 1), "camera") or [{}])[0].get("framing") or manifest.get("camera") or "")
+        cam_after_items = manifest_at(manifest, frame + 1, "camera") or manifest_at(manifest, frame, "camera")
+        cam_after = str((cam_after_items[0].get("framing") if cam_after_items else "") or "")
+        camera_changed = bool(cam_before and cam_after and cam_before != cam_after)
+        if not (text_moved or sub_moved or camera_changed):
+            misses.append({"t": t, "type": "background_only_hit", "tier": event.get("tier"), "event": event.get("type")})
+    return misses
+
+
+def ocr_frame(path: str) -> str:
+    tess = shutil.which("tesseract")
+    if not tess:
+        return ""
+    proc = subprocess.run(
+        [tess, path, "stdout", "-l", "jpn+eng", "--psm", "6"],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        proc = subprocess.run([tess, path, "stdout", "-l", "eng", "--psm", "6"], capture_output=True, text=True)
+    return proc.stdout or ""
+
+
+def ocr_spot_check(
+    video: str,
+    amap: dict[str, Any],
+    fps: float,
+    extra_allowed: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    if not shutil.which("tesseract"):
+        return [], "tesseract missing"
+    allowed = allowed_strings(amap, extra_allowed)
+    times = [float(e["t"]) for e in (amap.get("events") or []) if int(e.get("tier") or 0) >= 2]
+    if not times:
+        times = [0.4]
+    times = times[:OCR_SAMPLE_LIMIT]
+    misses: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="qa-ocr-") as tmp:
+        for t in times:
+            frame_path = os.path.join(tmp, f"f{int(round(t * fps)):05d}.png")
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", video,
+                    "-frames:v", "1", frame_path,
+                ],
+                capture_output=True,
+            )
+            if proc.returncode != 0 or not os.path.isfile(frame_path):
+                continue
+            text = ocr_frame(frame_path)
+            for raw in re.split(r"[\n\r]+", text):
+                token = raw.strip()
+                if len(_norm_text(token)) < 3:
+                    continue
+                if text_allowed(token, allowed):
+                    continue
+                # Ignore OCR crumbs that are mostly punctuation or digits-only BPM-like noise only if allowed.
+                if re.fullmatch(r"[\W\d_]+", token):
+                    misses.append({"t": round(t, 3), "type": "ocr_unknown_text", "text": token})
+                    continue
+                misses.append({"t": round(t, 3), "type": "ocr_unknown_text", "text": token})
+    return misses, ""
+
+
+def qa_map(
+    frames: Any,
+    amap: dict[str, Any],
+    fps: float,
+    manifest: dict[str, Any] | None = None,
+    extra_allowed: list[str] | None = None,
+) -> dict[str, Any]:
     import numpy as np
 
     mad, layout, hist, structure = features(frames)
@@ -338,16 +612,24 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
                 misses.append({"t": hits[0], "type": "fill_coverage", "tier": 3, "ratio": round(ratio, 3)})
         rel = fill.get("release_s")
         if rel is not None:
+            # Release must land a world/scene change on release_s within ±1 frame.
+            hit = False
             m = measure_at(mad, layout, hist, float(rel), fps, structure)
-            if not (
-                hit_t3(
-                    m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
-                )
-                or hit_t4(
-                    m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
-                )
-            ):
-                misses.append({"t": rel, "type": "fill_release", "tier": 3, "mad": round(m["mad"], 3), "layout": round(m["layout"], 3)})
+            for df in (-1, 0, 1):
+                mm = measure_at(mad, layout, hist, float(rel) + df / fps, fps, structure)
+                if scene_changed(mm) and (
+                    hit_t3(
+                        mm["mad"], mm["layout"], mm["mad_med"], mm["layout_med"], mm["structure"], mm["structure_med"], mm["hist"]
+                    )
+                    or hit_t4(
+                        mm["mad"], mm["layout"], mm["hist"], mm["mad_med"], mm["layout_med"], mm["structure"], mm["structure_med"]
+                    )
+                ):
+                    hit = True
+                    m = mm
+                    break
+            if not hit:
+                misses.append({"t": rel, "type": "fill_release", "tier": 4, "mad": round(m["mad"], 3), "layout": round(m["layout"], 3), "hist": round(m["hist"], 3)})
     anticipation = [
         float(e["t"])
         for e in events
@@ -459,6 +741,12 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
                 break
         if not ok:
             misses.append({"t": round(t, 3), "type": "lyric_unreadable", "tier": 2})
+    lyrics_present = bool(amap.get("lyrics") or syllables)
+    if lyrics_present and manifest is None:
+        misses.append({"t": 0.0, "type": "text_manifest_missing", "tier": 0})
+    if manifest is not None:
+        misses.extend(check_text_manifest(manifest, amap, extra_allowed))
+        misses.extend(check_hit_moves(manifest, amap, fps))
     return {
         "ok": not misses,
         "misses": misses,
@@ -467,6 +755,7 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
         "median_mad": round(median([float(x) for x in mad[1:]]), 3),
         "median_layout": round(median([float(x) for x in layout[1:]]), 3),
         "median_structure": round(median([float(x) for x in structure[1:]]), 3),
+        "manifest": bool(manifest),
     }
 
 
@@ -542,7 +831,18 @@ def main() -> None:
     with open(args.audio_map, encoding="utf-8") as f:
         amap = json.load(f)
     frames = decode_gray(args.video, args.fps)
-    report = qa_map(frames, amap, args.fps)
+    manifest_path = find_manifest(args.video, args.text_manifest)
+    manifest = load_manifest(manifest_path) if manifest_path and os.path.isfile(manifest_path) else None
+    extra = list(args.allow_text or [])
+    report = qa_map(frames, amap, args.fps, manifest=manifest, extra_allowed=extra)
+    if not args.skip_ocr:
+        ocr_misses, ocr_skip = ocr_spot_check(args.video, amap, args.fps, extra)
+        if ocr_skip:
+            report["ocr"] = ocr_skip
+        else:
+            report["ocr"] = "ok" if not ocr_misses else "miss"
+            report["misses"].extend(ocr_misses)
+            report["ok"] = not report["misses"]
     out_dir = os.path.dirname(os.path.abspath(args.out))
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
