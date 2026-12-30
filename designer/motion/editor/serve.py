@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import posixpath
@@ -65,6 +66,81 @@ def safe_join(root: str, rel: str) -> str:
     if full != root_abs and not full.startswith(root_abs + os.sep):
         raise ValueError("path escape")
     return full
+
+
+def _fft(re: list[float], im: list[float]) -> None:
+    n = len(re)
+    j = 0
+    for i in range(n):
+        if i < j:
+            re[i], re[j] = re[j], re[i]
+            im[i], im[j] = im[j], im[i]
+        m = n >> 1
+        while m >= 1 and j >= m:
+            j -= m
+            m >>= 1
+        j += m
+    size = 2
+    while size <= n:
+        half = size >> 1
+        step = -2.0 * math.pi / size
+        for i in range(0, n, size):
+            for k in range(half):
+                ang = step * k
+                wr = math.cos(ang)
+                wi = math.sin(ang)
+                ur = re[i + k]
+                ui = im[i + k]
+                vr = re[i + k + half] * wr - im[i + k + half] * wi
+                vi = re[i + k + half] * wi + im[i + k + half] * wr
+                re[i + k] = ur + vr
+                im[i + k] = ui + vi
+                re[i + k + half] = ur - vr
+                im[i + k + half] = ui - vi
+        size <<= 1
+
+
+def coarse_spectrogram(path: str, frames_out: int = 240, bins_out: int = 64) -> dict[str, Any]:
+    import wave
+
+    with wave.open(path, "rb") as w:
+        sr = w.getframerate()
+        nch = w.getnchannels()
+        sw = w.getsampwidth()
+        n = w.getnframes()
+        raw = w.readframes(n)
+    if sw != 2:
+        raise ValueError("only 16-bit wav")
+    samples = []
+    step = nch * 2
+    for i in range(0, len(raw), step):
+        samples.append(int.from_bytes(raw[i : i + 2], "little", signed=True) / 32768.0)
+    nfft = 512
+    hop = max(1, (len(samples) - nfft) // max(1, frames_out))
+    win = [0.5 * (1 - math.cos(2 * math.pi * i / (nfft - 1))) for i in range(nfft)]
+    grid = []
+    frames = 0
+    pos = 0
+    while pos + nfft <= len(samples) and frames < frames_out:
+        re = [samples[pos + i] * win[i] for i in range(nfft)]
+        im = [0.0] * nfft
+        _fft(re, im)
+        col = []
+        half = nfft // 2
+        for b in range(bins_out):
+            src = int(b * (half - 1) / max(1, bins_out - 1))
+            mag = math.sqrt(re[src] * re[src] + im[src] * im[src]) / nfft
+            col.append(round(20.0 * math.log10(mag + 1e-12), 2))
+        grid.append(col)
+        frames += 1
+        pos += hop
+    return {
+        "ok": True,
+        "sample_rate": sr,
+        "frames": len(grid),
+        "bins": bins_out,
+        "db": grid,
+    }
 
 
 def list_media(project: str) -> dict[str, Any]:
@@ -256,6 +332,26 @@ class EditorHandler(SimpleHTTPRequestHandler):
                 ctype = "text/plain; charset=utf-8"
             with open(full, "rb") as f:
                 self._send(200, f.read(), ctype)
+            return
+        if path == "/api/spectrogram":
+            if not self.project_dir:
+                self._json(400, {"ok": False, "error": "no project open"})
+                return
+            name = (query.get("name") or [""])[0]
+            try:
+                full = safe_join(self.project_dir, name)
+            except ValueError:
+                self._json(403, {"ok": False, "error": "path escape"})
+                return
+            if not os.path.isfile(full) or not full.lower().endswith(".wav"):
+                self._json(404, {"ok": False, "error": "wav required"})
+                return
+            try:
+                payload = coarse_spectrogram(full)
+            except Exception as exc:
+                self._json(400, {"ok": False, "error": str(exc)})
+                return
+            self._json(200, payload)
             return
         if path == "/api/project":
             if not self.project_dir and not self._set_project_from_query(query):

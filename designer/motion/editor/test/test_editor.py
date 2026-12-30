@@ -151,6 +151,12 @@ def main() -> None:
             code, body = http(f"http://127.0.0.1:{args.port}/")
             if code != 200 or b"Chart editor" not in body:
                 fail("index.html not served")
+            code, body = http(f"http://127.0.0.1:{args.port}/api/spectrogram?name=master.wav")
+            if code != 200:
+                fail(f"spectrogram endpoint failed: {code}")
+            spec = json.loads(body.decode("utf-8"))
+            if not spec.get("ok") or not spec.get("db"):
+                fail("spectrogram payload missing db grid")
             code, _ = http(f"http://127.0.0.1:{args.port}/api/file?name=../serve.py")
             if code != 403:
                 fail(f"path escape was not blocked: {code}")

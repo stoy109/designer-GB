@@ -40,7 +40,7 @@ This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.jso
 
 ## Tabs
 
-- **Music**: waveform, stems, beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes.
+- **Music**: waveform, spectrogram (master and stems), beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes. Click the spectrum to add a snapped event.
 - **Scene**: shots on the same timeline, inspector for intent / camera / effects, notes for the builder, optional synced preview.
 
 ## Handoff

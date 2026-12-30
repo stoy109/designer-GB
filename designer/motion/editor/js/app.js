@@ -4,6 +4,7 @@
 
   const FILTERS = [
     ["waveform", "Waveform"],
+    ["spectrum", "Spectrum"],
     ["stems", "Stems"],
     ["beats", "Beats"],
     ["sections", "Sections"],
@@ -20,6 +21,7 @@
 
   const LANE_H = {
     waveform: 72,
+    spectrum: 96,
     stem: 36,
     beats: 22,
     sections: 28,
@@ -61,12 +63,22 @@
     undo: [],
     redo: [],
     peaks: null,
+    samples: null,
+    sampleRate: 22050,
     stemPeaks: {},
+    stemSamples: {},
+    spec: null,
+    specGain: 8,
+    specContrast: 1.2,
+    specFMin: 30,
+    specFMax: 8000,
     duration: 0,
     audioHash: "",
     drag: null,
     lastTick: -1,
+    rawJson: false,
   };
+  const LABEL_W = 78;
 
   const $ = (id) => document.getElementById(id);
   const audio = $("audio");
@@ -265,16 +277,26 @@
       .join("");
   }
 
-  function peaksFromBuffer(buffer, buckets) {
-    const ch = buffer.getChannelData(0);
-    const n = buckets || 2000;
-    const size = Math.max(1, Math.floor(ch.length / n));
+  function mixMono(buffer) {
+    const n = buffer.length;
+    const out = new Float32Array(n);
+    const chs = buffer.numberOfChannels;
+    for (let c = 0; c < chs; c++) {
+      const data = buffer.getChannelData(c);
+      for (let i = 0; i < n; i++) out[i] += data[i] / chs;
+    }
+    return out;
+  }
+
+  function peaksFromSamples(samples, buckets) {
+    const n = buckets || 2400;
+    const size = Math.max(1, Math.floor(samples.length / n));
     const peaks = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       let m = 0;
       const start = i * size;
-      for (let j = 0; j < size && start + j < ch.length; j++) {
-        const v = Math.abs(ch[start + j]);
+      for (let j = 0; j < size && start + j < samples.length; j++) {
+        const v = Math.abs(samples[start + j]);
         if (v > m) m = v;
       }
       peaks[i] = m;
@@ -286,10 +308,12 @@
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const copy = arrayBuf.slice(0);
     const buffer = await ctx.decodeAudioData(copy);
-    const peaks = peaksFromBuffer(buffer, 2400);
+    const samples = mixMono(buffer);
+    const peaks = peaksFromSamples(samples, 2400);
     const duration = buffer.duration;
+    const sampleRate = buffer.sampleRate;
     ctx.close();
-    return { peaks, duration };
+    return { peaks, samples, duration, sampleRate };
   }
 
   function currentAudioName() {
@@ -307,6 +331,8 @@
     state.audioHash = await sha256(buf);
     const decoded = await decodePeaks(buf);
     state.peaks = decoded.peaks;
+    state.samples = decoded.samples;
+    state.sampleRate = decoded.sampleRate;
     state.duration = decoded.duration;
   }
 
@@ -317,6 +343,8 @@
     state.audioHash = await sha256(buf);
     const decoded = await decodePeaks(buf);
     state.peaks = decoded.peaks;
+    state.samples = decoded.samples;
+    state.sampleRate = decoded.sampleRate;
     state.duration = decoded.duration;
   }
 
@@ -341,12 +369,14 @@
     if (master) await loadAudioFromUrl("/media/" + master);
     const stems = (meta.media && meta.media.stems) || [];
     state.stemPeaks = {};
+    state.stemSamples = {};
     for (const stem of stems) {
       try {
         const res = await fetch("/media/" + stem);
         const buf = await res.arrayBuffer();
         const decoded = await decodePeaks(buf);
         state.stemPeaks[stem] = decoded.peaks;
+        state.stemSamples[stem] = decoded.samples;
       } catch (err) {
         /* skip undecodable stem */
       }
@@ -392,11 +422,13 @@
     const audioName = currentAudioName();
     if (audioName && state.blobs[audioName]) await loadAudioFromBlob(state.blobs[audioName]);
     state.stemPeaks = {};
+    state.stemSamples = {};
     for (const [name, blob] of Object.entries(state.blobs)) {
       if (name.includes("stem") || /drums|vocals|bass|other/i.test(name)) {
         try {
           const decoded = await decodePeaks(await blob.arrayBuffer());
           state.stemPeaks[name] = decoded.peaks;
+          state.stemSamples[name] = decoded.samples;
         } catch (err) {
           /* skip */
         }
@@ -416,8 +448,13 @@
     $("loader").classList.add("is-hidden");
     applyView();
     state.duration = durationOf();
-    $("scroll").max = String(Math.max(0, Math.floor(state.duration * 10)));
+    state.spec = new window.EditorSpectrogram.Bank();
+    if (state.samples) state.spec.setTrack("master", state.samples, state.sampleRate);
+    Object.keys(state.stemSamples).forEach((name) => {
+      state.spec.setTrack(name, state.stemSamples[name], state.sampleRate);
+    });
     draw();
+    renderInspector();
     setStatus("Loaded " + ((state.view && state.view.events.length) || 0) + " events");
     state.dirty = false;
     $("dirty").textContent = "";
@@ -435,8 +472,12 @@
       return rows;
     }
     if (state.filters.waveform) rows.push({ id: "waveform", h: LANE_H.waveform, label: "Wave" });
+    if (state.filters.spectrum) rows.push({ id: "spectrum", h: LANE_H.spectrum, label: "Spectrum", track: "master" });
     if (state.filters.stems) {
-      Object.keys(state.stemPeaks).forEach((name) => rows.push({ id: "stem:" + name, h: LANE_H.stem, label: name.split("/").pop() }));
+      Object.keys(state.stemPeaks).forEach((name) => {
+        rows.push({ id: "stem:" + name, h: LANE_H.stem, label: name.split("/").pop() });
+        if (state.filters.spectrum) rows.push({ id: "spectrum:" + name, h: 64, label: name.split("/").pop() + " Hz", track: name });
+      });
     }
     if (state.filters.beats) rows.push({ id: "beats", h: LANE_H.beats, label: "Beats" });
     if (state.filters.sections) rows.push({ id: "sections", h: LANE_H.sections, label: "Sections" });
@@ -455,29 +496,54 @@
     return rows;
   }
 
-  function xOf(t, width) {
-    return (t - state.scrollSec) * state.pxPerSec;
+  function xOf(t) {
+    return LABEL_W + (t - state.scrollSec) * state.pxPerSec;
   }
 
   function tOf(x) {
-    return state.scrollSec + x / state.pxPerSec;
+    return state.scrollSec + (x - LABEL_W) / state.pxPerSec;
   }
 
-  function drawWave(ctx, peaks, y, h, color) {
-    if (!peaks || !peaks.length) return;
+  function drawWave(ctx, samples, y, h, color) {
+    if (!samples || !samples.length) return;
     const w = ctx.canvas.width;
-    ctx.fillStyle = color;
-    const dur = durationOf();
-    let max = 0.0001;
-    for (let i = 0; i < peaks.length; i++) if (peaks[i] > max) max = peaks[i];
-    for (let x = 0; x < w; x++) {
-      const t = tOf(x);
-      if (t < 0 || t > dur) continue;
-      const i = Math.floor((t / dur) * peaks.length);
-      const p = Math.pow((peaks[Math.max(0, Math.min(peaks.length - 1, i))] || 0) / max, 0.45);
-      const ph = Math.max(1, p * (h - 6));
-      ctx.fillRect(x, y + (h - ph) / 2, 1, ph);
+    const mid = y + h / 2;
+    const amp = (h - 8) / 2;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (let x = LABEL_W; x < w; x++) {
+      const t0 = tOf(x);
+      const t1 = tOf(x + 1);
+      const i0 = Math.max(0, Math.floor(t0 * state.sampleRate));
+      const i1 = Math.min(samples.length, Math.max(i0 + 1, Math.floor(t1 * state.sampleRate)));
+      let mn = 1;
+      let mx = -1;
+      for (let i = i0; i < i1; i++) {
+        const v = samples[i];
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+      if (mn > mx) continue;
+      ctx.moveTo(x + 0.5, mid - mx * amp);
+      ctx.lineTo(x + 0.5, mid - mn * amp);
     }
+    ctx.stroke();
+  }
+
+  function specOpts() {
+    return {
+      gain: state.specGain,
+      contrast: state.specContrast,
+      fMin: state.specFMin,
+      fMax: state.specFMax,
+    };
+  }
+
+  function drawSpectrum(ctx, track, y, h) {
+    if (!state.spec) return;
+    const width = ctx.canvas.width - LABEL_W;
+    if (width < 8) return;
+    state.spec.draw(ctx, track, y, h - 1, width, state.scrollSec, state.pxPerSec, specOpts(), LABEL_W);
   }
 
   function draw() {
@@ -499,7 +565,7 @@
     rctx.font = "11px JetBrains Mono, monospace";
     const dur = durationOf();
     const step = state.pxPerSec > 140 ? 0.5 : state.pxPerSec > 60 ? 1 : 2;
-    for (let t = Math.floor(state.scrollSec / step) * step; t < state.scrollSec + width / state.pxPerSec + step; t += step) {
+    for (let t = Math.floor(state.scrollSec / step) * step; t < state.scrollSec + (width - LABEL_W) / state.pxPerSec + step; t += step) {
       const x = xOf(t);
       rctx.fillRect(x, 18, 1, 10);
       rctx.fillText(fmt(t), x + 3, 14);
@@ -509,11 +575,14 @@
     rows.forEach((row) => {
       ctx.fillStyle = "#161410";
       ctx.fillRect(0, y, width, row.h - 1);
-      ctx.fillStyle = "#6d655a";
-      ctx.font = "10px Source Sans 3, sans-serif";
-      ctx.fillText(row.label, 4, y + 11);
-      if (row.id === "waveform") drawWave(ctx, state.peaks, y, row.h, "#6f7d68");
-      else if (row.id.startsWith("stem:")) drawWave(ctx, state.stemPeaks[row.id.slice(5)], y, row.h, "#5d6e78");
+      ctx.fillStyle = "#1c1a17";
+      ctx.fillRect(0, y, LABEL_W, row.h - 1);
+      ctx.fillStyle = "#d8d0c4";
+      ctx.font = "11px Source Sans 3, sans-serif";
+      ctx.fillText(row.label, 8, y + Math.min(16, row.h - 6));
+      if (row.id === "waveform") drawWave(ctx, state.samples, y, row.h, "#9aab90");
+      else if (row.id === "spectrum" || row.id.startsWith("spectrum:")) drawSpectrum(ctx, row.track || "master", y, row.h);
+      else if (row.id.startsWith("stem:")) drawWave(ctx, state.stemSamples[row.id.slice(5)], y, row.h, "#8aa0aa");
       else if (row.id === "beats") drawBeats(ctx, y, row.h);
       else if (row.id === "sections") drawSections(ctx, y, row.h);
       else if (row.id === "lyrics") drawLyrics(ctx, y, row.h, false);
@@ -543,6 +612,50 @@
       ctx.fillStyle = "rgba(208,106,58,0.12)";
       ctx.fillRect(xOf(state.loop[0]), 0, (state.loop[1] - state.loop[0]) * state.pxPerSec, height);
     }
+    drawOverview();
+  }
+
+  function drawOverview() {
+    const canvas = $("overview");
+    if (!canvas) return;
+    const width = Math.max(120, canvas.clientWidth);
+    canvas.width = width;
+    canvas.height = 56;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#100e0c";
+    ctx.fillRect(0, 0, width, 56);
+    const dur = durationOf();
+    if (state.samples && dur > 0) {
+      ctx.strokeStyle = "#8a9a80";
+      ctx.beginPath();
+      for (let x = 0; x < width; x++) {
+        const i0 = Math.floor((x / width) * state.samples.length);
+        const i1 = Math.floor(((x + 1) / width) * state.samples.length);
+        let mn = 1;
+        let mx = -1;
+        for (let i = i0; i < i1 && i < state.samples.length; i++) {
+          const v = state.samples[i];
+          if (v < mn) mn = v;
+          if (v > mx) mx = v;
+        }
+        ctx.moveTo(x + 0.5, 28 - mx * 22);
+        ctx.lineTo(x + 0.5, 28 - mn * 22);
+      }
+      ctx.stroke();
+    }
+    const viewW = ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec;
+    const x0 = (state.scrollSec / dur) * width;
+    const x1 = ((state.scrollSec + viewW) / dur) * width;
+    ctx.fillStyle = "rgba(208,106,58,0.18)";
+    ctx.fillRect(x0, 0, Math.max(4, x1 - x0), 56);
+    ctx.strokeStyle = "#d06a3a";
+    ctx.strokeRect(x0 + 0.5, 0.5, Math.max(4, x1 - x0) - 1, 55);
+    const px = (state.time / dur) * width;
+    ctx.strokeStyle = "#ece6da";
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, 56);
+    ctx.stroke();
   }
 
   function drawBeats(ctx, y, h) {
@@ -716,6 +829,9 @@
       const m = (state.view.notes || []).find((b) => Math.abs(b.t - t) < tol);
       if (m) return { kind: "note", id: m.id, item: m };
     }
+    if (row.id === "spectrum" || String(row.id).indexOf("spectrum:") === 0) {
+      return { kind: "spectrum", t: t, track: row.track || "master", localY: localY, h: row.h };
+    }
     return { kind: "seek", t };
   }
 
@@ -724,8 +840,8 @@
     form.innerHTML = "";
     const sel = state.selected;
     if (!sel || !sel.item) {
-      $("inspect-title").textContent = "Inspector";
-      form.innerHTML = "<p class='muted'>Select a mark on the timeline.</p>";
+      $("inspect-title").textContent = state.tab === "scene" ? "Scene overview" : "Music overview";
+      form.appendChild(emptyInspector());
       updateShotNow();
       return;
     }
@@ -739,10 +855,9 @@
     } else if (sel.kind === "section") {
       fields.push(["start", "Start", item.start], ["end", "End", item.end], ["label", "Label", item.label || ""], ["energy_level", "Energy", item.energy_level || ""]);
     } else if (sel.kind === "shot") {
-      ["start", "end", "intent", "lyric", "layout", "camera", "effects", "transition", "assets", "text"].forEach((k) => {
-        const v = item[k];
-        fields.push([k, k, Array.isArray(v) || (v && typeof v === "object") ? JSON.stringify(v) : v == null ? "" : v]);
-      });
+      renderShotInspector(form, sel);
+      updateShotNow();
+      return;
     } else if (sel.kind === "bookmark" || sel.kind === "note") {
       fields.push(["t", "Time", item.t], ["label", "Label", item.label || item.text || ""]);
     }
@@ -795,6 +910,191 @@
       form.appendChild(lab);
     }
     updateShotNow();
+  }
+
+  function emptyInspector() {
+    const wrap = document.createElement("div");
+    wrap.className = "empty-inspect";
+    const viewStart = state.scrollSec;
+    const viewEnd = state.scrollSec + Math.max(0.1, ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec);
+    const events = ((state.view && state.view.events) || []).filter((e) => e.t >= viewStart && e.t <= viewEnd);
+    const byType = {};
+    const byTier = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 };
+    events.forEach((e) => {
+      byType[e.type || "event"] = (byType[e.type || "event"] || 0) + 1;
+      const tier = Number(e.tier || 0);
+      byTier[tier] = (byTier[tier] || 0) + 1;
+    });
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "View " + fmt(viewStart) + " – " + fmt(viewEnd) + " · " + events.length + " events";
+    wrap.appendChild(p);
+    const table = document.createElement("table");
+    table.className = "stat-table";
+    Object.keys(byType).sort().forEach((typ) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td></td><td></td>";
+      tr.children[0].textContent = typ;
+      tr.children[1].textContent = String(byType[typ]);
+      table.appendChild(tr);
+    });
+    [0, 1, 2, 3, 4].forEach((tier) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td></td><td></td>";
+      tr.children[0].textContent = "T" + tier;
+      tr.children[1].textContent = String(byTier[tier] || 0);
+      table.appendChild(tr);
+    });
+    wrap.appendChild(table);
+    const hints = document.createElement("p");
+    hints.className = "hint";
+    hints.textContent = "Space play. Click spectrum to add a snapped event. Ctrl+B bookmark. ? shortcuts.";
+    wrap.appendChild(hints);
+    return wrap;
+  }
+
+  function asObj(v, fallback) {
+    if (v && typeof v === "object" && !Array.isArray(v)) return Object.assign({}, v);
+    return Object.assign({}, fallback);
+  }
+
+  function asList(v) {
+    if (Array.isArray(v)) return v.slice();
+    if (!v) return [];
+    return [String(v)];
+  }
+
+  function renderShotInspector(form, sel) {
+    const item = sel.item;
+    [["start", "Start", item.start], ["end", "End", item.end], ["intent", "Intent", item.intent || ""], ["lyric", "Lyric", item.lyric || ""], ["layout", "Layout", item.layout || ""], ["text", "Text", item.text || ""]].forEach(([key, label, value]) => {
+      const lab = document.createElement("label");
+      lab.textContent = label;
+      const input = document.createElement(key === "intent" || key === "text" ? "textarea" : "input");
+      input.value = value;
+      input.addEventListener("change", () => commitField(sel, key, input.value));
+      lab.appendChild(input);
+      form.appendChild(lab);
+    });
+    const cam = asObj(item.camera, { move: "hold", easing: "linear", framing: "wide" });
+    [["move", ["hold", "drift", "push", "pull", "pan", "orbit", "hit"]], ["easing", ["linear", "ease-out", "ease-in-out"]], ["framing", ["wide", "medium", "close"]]].forEach(([key, opts]) => {
+      const lab = document.createElement("label");
+      lab.textContent = "Camera " + key;
+      const selEl = document.createElement("select");
+      opts.forEach((o) => {
+        const opt = document.createElement("option");
+        opt.value = o;
+        opt.textContent = o;
+        if (String(cam[key] || "") === o) opt.selected = true;
+        selEl.appendChild(opt);
+      });
+      selEl.addEventListener("change", () => {
+        const next = asObj(sel.item.camera, cam);
+        next[key] = selEl.value;
+        commitField(sel, "camera", JSON.stringify(next));
+      });
+      lab.appendChild(selEl);
+      form.appendChild(lab);
+    });
+    const trans = asObj(item.transition, { in: "cut", out: "cut" });
+    [["in", "Transition in"], ["out", "Transition out"]].forEach(([key, label]) => {
+      const lab = document.createElement("label");
+      lab.textContent = label;
+      const selEl = document.createElement("select");
+      ["cut", "fade", "dissolve", "wipe"].forEach((o) => {
+        const opt = document.createElement("option");
+        opt.value = o;
+        opt.textContent = o;
+        if (String(trans[key] || "cut") === o) opt.selected = true;
+        selEl.appendChild(opt);
+      });
+      selEl.addEventListener("change", () => {
+        const next = asObj(sel.item.transition, trans);
+        next[key] = selEl.value;
+        commitField(sel, "transition", JSON.stringify(next));
+      });
+      lab.appendChild(selEl);
+      form.appendChild(lab);
+    });
+    form.appendChild(chipEditor(sel, "effects", asList(item.effects)));
+    form.appendChild(chipEditor(sel, "assets", asList(item.assets)));
+    const rawLab = document.createElement("label");
+    rawLab.className = "check";
+    const raw = document.createElement("input");
+    raw.type = "checkbox";
+    raw.checked = state.rawJson;
+    raw.addEventListener("change", () => {
+      state.rawJson = raw.checked;
+      renderInspector();
+    });
+    rawLab.appendChild(raw);
+    rawLab.appendChild(document.createTextNode(" Raw JSON"));
+    form.appendChild(rawLab);
+    if (state.rawJson) {
+      ["camera", "effects", "transition", "assets"].forEach((key) => {
+        const lab = document.createElement("label");
+        lab.textContent = key + " JSON";
+        const ta = document.createElement("textarea");
+        ta.value = JSON.stringify(item[key] == null ? (key === "effects" || key === "assets" ? [] : {}) : item[key]);
+        ta.addEventListener("change", () => commitField(sel, key, ta.value));
+        lab.appendChild(ta);
+        form.appendChild(lab);
+      });
+    }
+    const lab = document.createElement("label");
+    lab.textContent = "Note for builder";
+    const ta = document.createElement("textarea");
+    const existing = (state.edits.scene_notes || []).find((n) => n.shot_id === sel.id);
+    ta.value = existing ? existing.text : "";
+    ta.addEventListener("change", () => {
+      pushUndo();
+      state.edits.scene_notes = (state.edits.scene_notes || []).filter((n) => n.shot_id !== sel.id);
+      if (ta.value.trim()) {
+        state.edits.scene_notes.push({ id: uid("sn"), shot_id: sel.id, t: item.start, text: ta.value.trim() });
+      }
+      markDirty();
+      applyView();
+    });
+    lab.appendChild(ta);
+    form.appendChild(lab);
+  }
+
+  function chipEditor(sel, key, values) {
+    const wrap = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "muted";
+    title.textContent = key;
+    wrap.appendChild(title);
+    const row = document.createElement("div");
+    row.className = "chip-row";
+    values.forEach((val, idx) => {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.appendChild(document.createTextNode(String(val)));
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Remove";
+      btn.addEventListener("click", () => {
+        const next = asList(sel.item[key]).filter((_, i) => i !== idx);
+        commitField(sel, key, JSON.stringify(next));
+      });
+      chip.appendChild(btn);
+      row.appendChild(chip);
+    });
+    wrap.appendChild(row);
+    const add = document.createElement("input");
+    add.type = "text";
+    add.placeholder = "Add " + key.slice(0, -1);
+    add.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const text = add.value.trim();
+      if (!text) return;
+      const next = asList(sel.item[key]);
+      next.push(text);
+      commitField(sel, key, JSON.stringify(next));
+    });
+    wrap.appendChild(add);
+    return wrap;
   }
 
   function parseValue(key, raw) {
@@ -892,16 +1192,16 @@
     setStatus(flag === "miss" ? "Marked miss" : "Marked false positive");
   }
 
-  function addEvent() {
+  function addEvent(atTime, typ) {
     if (!state.amap) return;
     pushUndo();
-    const t = snapTime(state.time);
+    const t = snapTime(atTime == null ? state.time : atTime);
     const id = uid("usr");
     state.edits.ops.push({
       op: "add",
       kind: "event",
       id,
-      data: { id, t, type: "kick", stem: "drums", strength: 0.8, tier: 2, source: "human", flag: "miss" },
+      data: { id, t, type: typ || "kick", stem: "drums", strength: 0.8, tier: 2, source: "human", flag: "miss" },
     });
     markDirty();
     applyView();
@@ -1206,6 +1506,7 @@
     $("tab-music").setAttribute("aria-pressed", tab === "music" ? "true" : "false");
     $("tab-scene").setAttribute("aria-pressed", tab === "scene" ? "true" : "false");
     draw();
+    renderInspector();
   }
 
   function bind() {
@@ -1247,9 +1548,23 @@
       state.pxPerSec = Number($("zoom").value);
       draw();
     });
-    $("scroll").addEventListener("input", () => {
-      state.scrollSec = Number($("scroll").value) / 10;
-      draw();
+    ["spec-gain", "spec-contrast", "spec-fmin", "spec-fmax"].forEach((id) => {
+      $(id).addEventListener("input", () => {
+        state.specGain = Number($("spec-gain").value);
+        state.specContrast = Number($("spec-contrast").value) / 100;
+        state.specFMin = Number($("spec-fmin").value);
+        state.specFMax = Number($("spec-fmax").value);
+        draw();
+      });
+    });
+    $("overview").addEventListener("mousedown", (e) => {
+      const rect = $("overview").getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const dur = durationOf();
+      const t = (x / rect.width) * dur;
+      const viewW = ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec;
+      state.scrollSec = Math.max(0, Math.min(Math.max(0, dur - viewW), t - viewW / 2));
+      seek(t);
     });
     $("help-close").addEventListener("click", () => $("help").close());
     $("folder-input").addEventListener("change", (e) => ingestFiles(e.target.files).catch((err) => setStatus(String(err.message || err))));
@@ -1260,6 +1575,12 @@
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const hit = hitTest(x, y * (lanes.height / rect.height));
+      if (hit.kind === "spectrum") {
+        const hz = window.EditorSpectrogram.yToFreq(hit.localY, hit.h, state.specFMin, state.specFMax);
+        const typ = hz < 180 ? "kick" : hz < 2500 ? "snare" : "hat";
+        addEvent(hit.t, typ);
+        return;
+      }
       if (hit.kind === "seek") {
         seek(hit.t);
         if (e.shiftKey) {
@@ -1311,10 +1632,32 @@
         $("zoom").value = String(state.pxPerSec);
       } else {
         state.scrollSec = Math.max(0, state.scrollSec + (e.deltaY > 0 ? 0.4 : -0.4));
-        $("scroll").value = String(Math.floor(state.scrollSec * 10));
       }
       draw();
     }, { passive: false });
+    lanes.addEventListener("mousemove", (e) => {
+      const rect = lanes.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const hit = hitTest(x, y * (lanes.height / rect.height));
+      const tip = $("spec-hover");
+      if (hit.kind !== "spectrum" || !state.spec) {
+        tip.hidden = true;
+        return;
+      }
+      const sample = state.spec.sampleAt(hit.track, hit.t, hit.localY, hit.h, state.pxPerSec, specOpts());
+      if (!sample) {
+        tip.hidden = true;
+        return;
+      }
+      tip.hidden = false;
+      tip.style.left = x + 12 + "px";
+      tip.style.top = y + 12 + "px";
+      tip.textContent = fmt(sample.t) + "  " + Math.round(sample.hz) + " Hz  " + sample.db.toFixed(1) + " dB";
+    });
+    lanes.addEventListener("mouseleave", () => {
+      $("spec-hover").hidden = true;
+    });
 
     window.addEventListener("keydown", (e) => {
       const tag = (e.target && e.target.tagName) || "";

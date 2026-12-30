@@ -14,22 +14,37 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(HERE, "fixture")
 
 
-def write_wav(path: str, duration: float = 8.0, sr: int = 22050, bpm: float = 120.0) -> None:
+def write_wav(path: str, duration: float = 8.0, sr: int = 22050, bpm: float = 120.0, kind: str = "master") -> None:
     n = int(duration * sr)
     beat = 60.0 / bpm
     frames = bytearray()
+    rng = 1
     for i in range(n):
         t = i / sr
-        # quiet bed plus a click on each beat and a louder kick every downbeat
+        rng = (1103515245 * rng + 12345) & 0x7FFFFFFF
+        noise = ((rng / 0x7FFFFFFF) * 2.0 - 1.0)
         phase = t % beat
-        click = 0.0
-        if phase < 0.012:
-            click = 0.7 * (1.0 - phase / 0.012)
-        bar = t % (beat * 4)
-        if bar < 0.016:
-            click = max(click, 0.95 * (1.0 - bar / 0.016))
-        tone = 0.08 * math.sin(2 * math.pi * 220 * t)
-        sample = max(-1.0, min(1.0, tone + click))
+        eighth = t % (beat / 2.0)
+        kick = 0.0
+        snare = 0.0
+        hat = 0.0
+        if phase < 0.05:
+            env = math.exp(-phase * 48.0)
+            kick = 0.95 * env * math.sin(2 * math.pi * 70.0 * t)
+        snare_phase = (t + beat / 2.0) % beat
+        if snare_phase < 0.04:
+            snare = 0.5 * math.exp(-snare_phase * 60.0) * noise
+        if eighth < 0.01:
+            hat = 0.2 * (1.0 - eighth / 0.01) * noise
+        tone = 0.0
+        if kind != "drums":
+            tone = 0.16 * math.sin(2 * math.pi * 220 * t) * (0.55 + 0.45 * math.sin(2 * math.pi * 0.25 * t))
+        if kind == "vocals":
+            tone = 0.2 * math.sin(2 * math.pi * 440 * t) if 2.1 <= t <= 3.8 else 0.0
+            kick = snare = hat = 0.0
+        if kind == "drums":
+            tone = 0.0
+        sample = max(-1.0, min(1.0, tone + kick + snare + hat))
         frames += struct.pack("<h", int(sample * 30000))
     with wave.open(path, "w") as w:
         w.setnchannels(1)
@@ -48,9 +63,9 @@ def build(out_dir: str) -> None:
     os.makedirs(out_dir, exist_ok=True)
     stems = os.path.join(out_dir, "stems")
     os.makedirs(stems, exist_ok=True)
-    write_wav(os.path.join(out_dir, "master.wav"))
-    write_wav(os.path.join(stems, "drums.wav"))
-    write_wav(os.path.join(stems, "vocals.wav"), duration=8.0)
+    write_wav(os.path.join(out_dir, "master.wav"), kind="master")
+    write_wav(os.path.join(stems, "drums.wav"), kind="drums")
+    write_wav(os.path.join(stems, "vocals.wav"), duration=8.0, kind="vocals")
     beats = [round(i * 0.5, 3) for i in range(16)]
     downs = [0.0, 2.0, 4.0, 6.0]
     amap = {
