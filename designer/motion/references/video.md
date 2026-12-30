@@ -17,11 +17,11 @@ Convert each absolute boundary independently. Never accumulate rounded durations
 | --- | --- |
 | Intro / calm verse | Hold 2–4 bars. Slow drift. Reveal whole lyric lines. Keep some motion while audio plays. |
 | Build-up / pre-chorus | Escalate cut rate, camera speed, density, scale, contrast. |
-| Drop / peak / chorus | Hard cut on the drop downbeat, onto motion. Kick impacts. Change about once per beat. |
+| Drop / peak / chorus | Hard cut on the drop downbeat, onto motion. Kick impacts. Change about once per beat. True bursts may change on every hit. |
 | Bridge / breakdown | Reset composition. Reduce density. Keep motion if any stem plays. |
 | Outro | Lengthen holds. Settle to a readable final frame. |
 
-Calm passages may cut on downbeats. Energetic passages may cut on 8ths or 16ths. Not cutting is valid through a rest. High-energy sections (top 25% of `energy_curve.combined`) need a visual change about once per beat, and no composition hold longer than about 4 s. Even a calm verse needs a new visual beat every ~8–10 s or 2 lyric lines.
+Calm passages may cut on downbeats. Energetic passages may cut on beats; 8ths or 16ths only inside true bursts. Not cutting is valid through a rest. Cap T3 changes by `energy_level`: calm ~1 per 2 bars, mid ~1 per bar, peak ~1 per beat. High-energy sections (top 25% of `energy_curve.combined`) need a visual change about once per beat, and no composition hold longer than about 4 s. Even a calm verse needs a new visual beat every ~8–10 s or 2 lyric lines. Keep a slow camera drift so a held shot never sits dead still. If fills look like groove, or average shot length is <~0.5 s across a section, stop and re-check the event map before rendering.
 
 Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 per second.
 
@@ -41,7 +41,7 @@ Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 pe
 Chapter mood is the backdrop, not the storyboard.
 
 1. **Beat sheet.** For each lyric line, assign a visual beat for concrete nouns, verbs, and emotions. Then apply every `events[]` row. TTML times the sung line; it is not the full vocal map.
-2. **Cuts beat effects.** Chop, stutter, fill, or untranscribed-vocal hits change composition. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate. A camera framing label does not count unless the measured bbox or scale of that text or subject changes. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
+2. **Cuts beat effects.** Chop, stutter, true-burst, or untranscribed-vocal hits change composition. Capped-fill hits on calm groove are T2 accents, not cuts. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate. A camera framing label does not count unless the measured bbox or scale of that text or subject changes. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
 3. **Hold limit.** No scene or camera hold longer than ~8–10 s or 2 lyric lines. High energy: ~4 s. Topic change means picture change.
 4. **Subject.** A recurring procedural subject performs lyric actions. Empty fly-throughs are not enough.
 5. **Camera grammar.** close-up, orbit, crane/tilt, whip or match cut, static hold, push. No single move over ~30% of runtime.
@@ -53,6 +53,7 @@ Unintelligible chops get an abstract glyph, waveform slice, mouth/face cut, or s
 ## Foreground motion
 
 Design motion separately from the storyboard. For each T3/T4 beat, name what the lyric or subject does (pull, catch, turn, recoil, release), its destination, and what carries into the next beat. Plan the approach backwards so contact lands on the cue frame. On T3/T4 the lyric itself or the main subject changes position, scale, or pose; a camera move alone does not count.
+Carry camera and subject position and velocity across shot boundaries. Move the subject to the new pose with a short eased move. A teleport is allowed only on a deliberate hard cut at a true burst or section change. Keep slow camera drift through holds.
 After impact, let the readable word keep gliding; the next accent redirects that travel instead of restarting from rest. Give loose parts one delayed follow-through. Use finite decay, no stacked springs or periodic camera wobble.
 For connected camera moves within a shot, sum additive moves: start the next move at 65–84% of the previous move's duration (curve about cubic-bezier(0.42, 0, 0.4–0.58, 1)), using [../scripts/mograph_kit.tsx](../scripts/mograph_kit.tsx). Do not overlap across hard cuts or into a silence hold.
 Check a short moving preview with sound: hide secondary effects and confirm the lead changes pose between successive contacts. Compare motion metrics only at the same sampling fps; a moving background can hide a still subject. Vary direction, force, and recovery across related hits. A repeating layout is acceptable only where the music itself repeats.

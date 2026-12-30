@@ -38,8 +38,9 @@ PRIORITY = {
     "gap_shot": 80,
     "fill_release": 70,
     "fill_hit": 60,
-    "chart_stream": 58,
-    "chart_accent": 56,
+    "chart_stream": 36,
+    "chart_accent": 34,
+    "chart_phrase": 37,
     "vocal_chop": 50,
     "untranscribed_vocal": 50,
     "lyric": 40,
@@ -60,8 +61,9 @@ TIER_FOR_TYPE = {
     "gap_shot": 4,
     "fill_release": 4,
     "fill_hit": 3,
-    "chart_stream": 3,
-    "chart_accent": 3,
+    "chart_stream": 2,
+    "chart_accent": 2,
+    "chart_phrase": 2,
     "vocal_chop": 4,
     "untranscribed_vocal": 4,
     "lyric": 2,
@@ -80,6 +82,15 @@ RELEASE_TOL_S = 0.08
 WINDOW_BEATS = 0.6
 VOCAL_GATE = 0.10
 VOCAL_LOOKAHEAD_S = 0.12
+FILL_MAX_BARS = 2.0
+FILL_MAX_S = 4.0
+BURST_MAX_S = 1.2
+SECTION_FILL_FRAC = 0.25
+SONG_FILL_FRAC_WARN = 0.30
+CALM_LABELS = {"intro", "verse", "bridge", "breakdown", "outro"}
+PEAK_LABELS = {"drop", "peak", "chorus"}
+MIN_SHOT_BEATS = 1.0
+STROBE_S = 0.25
 
 
 def median(xs: list[float]) -> float:
@@ -131,6 +142,144 @@ def fill_hit_times(hits: list[dict[str, Any]]) -> list[float]:
     return times
 
 
+def bar_len_at(beats: list[float], downbeats: list[float], t: float) -> float:
+    if len(downbeats) >= 2:
+        k = 0
+        for i, d in enumerate(downbeats):
+            if float(d) <= t:
+                k = i
+            else:
+                break
+        k = min(max(k, 0), len(downbeats) - 2)
+        return max(1e-3, float(downbeats[k + 1]) - float(downbeats[k]))
+    return 4.0 * beat_len_at(beats, t)
+
+
+def fill_cap_s(beats: list[float], downbeats: list[float], t: float) -> float:
+    return min(FILL_MAX_S, FILL_MAX_BARS * bar_len_at(beats, downbeats, t))
+
+
+def _classes_at(hits: list[dict[str, Any]]) -> dict[float, set[str]]:
+    out: dict[float, set[str]] = {}
+    for hit in hits:
+        cls = str(hit.get("cls") or "")
+        if cls not in FILL_CLASSES:
+            continue
+        t = round(float(hit["t"]), 3)
+        out.setdefault(t, set()).add(cls)
+    return out
+
+
+def _window_stats(
+    times: list[float],
+    classes_at: dict[float, set[str]],
+    t0: float,
+    t1: float,
+) -> tuple[float, float, float]:
+    sl = [t for t in times if t0 - 1e-9 <= t <= t1 + 1e-9]
+    if not sl:
+        return 0.0, 0.0, 0.0
+    toms = sum(1 for t in sl if "tom" in classes_at.get(round(t, 3), set()))
+    iois = [sl[i + 1] - sl[i] for i in range(len(sl) - 1)]
+    dens = float(len(sl))
+    return dens, (toms / max(len(sl), 1)), (median(iois) if iois else 0.0)
+
+
+def _side_density(times: list[float], dens: list[int], beats: list[float], t: float, side: str) -> float | None:
+    bl = beat_len_at(beats, t)
+    if side == "left":
+        vals = [dens[j] for j, u in enumerate(times) if t - 8 * bl <= u < t - 1.0 * bl]
+    else:
+        vals = [dens[j] for j, u in enumerate(times) if t + 1.0 * bl < u <= t + 8 * bl]
+    if len(vals) < 2:
+        return None
+    return median(vals)
+
+
+def _pattern_spike(
+    times: list[float],
+    classes_at: dict[float, set[str]],
+    beats: list[float],
+    t: float,
+) -> bool:
+    bl = beat_len_at(beats, t)
+    local = _window_stats(times, classes_at, t - 0.6 * bl, t + 0.6 * bl)
+    left = _window_stats(times, classes_at, t - 8 * bl, t - 1.0 * bl)
+    right = _window_stats(times, classes_at, t + 1.0 * bl, t + 8 * bl)
+    tom_sides = [x[1] for x in (left, right) if x[0] >= 2]
+    ioi_sides = [x[2] for x in (left, right) if x[0] >= 2 and x[2] > 0]
+    tom_base = min(tom_sides) if tom_sides else 0.0
+    ioi_base = max(ioi_sides) if ioi_sides else 0.0
+    tom_jump = local[1] >= tom_base + 0.35 and local[1] >= 0.40
+    ioi_jump = ioi_base > 0 and local[2] > 0 and local[2] <= 0.72 * ioi_base
+    return tom_jump or ioi_jump
+
+
+def _pre_groove_density(times: list[float], dens: list[int], beats: list[float], t: float) -> float:
+    bl = beat_len_at(beats, t)
+    left = [dens[j] for j, u in enumerate(times) if t - 8 * bl <= u < t - 1.0 * bl]
+    if len(left) >= 2:
+        return median(left)
+    right = [dens[j] for j, u in enumerate(times) if t + 1.0 * bl < u <= t + 8 * bl]
+    if len(right) >= 2:
+        return median(right)
+    return 1.0
+
+
+def _hit_is_candidate(
+    i: int,
+    times: list[float],
+    dens: list[int],
+    beats: list[float],
+    classes_at: dict[float, set[str]],
+) -> bool:
+    t = times[i]
+    left = _side_density(times, dens, beats, t, "left")
+    right = _side_density(times, dens, beats, t, "right")
+    ctx_vals = [x for x in (left, right) if x is not None]
+    ctx = min(ctx_vals) if ctx_vals else 1.0
+    dens_jump = dens[i] >= FILL_DENSITY_MIN and dens[i] >= ctx + 1.5
+    pattern = dens[i] >= FILL_DENSITY_MIN and _pattern_spike(times, classes_at, beats, t)
+    if not (dens_jump or pattern):
+        return False
+    # A louder groove that continues is not a fill.
+    if right is not None and dens[i] <= right + 0.5 and (left is None or dens[i] >= (left or 0) + 1.5):
+        if not pattern:
+            return False
+    return True
+
+
+def _median_density_between(times: list[float], dens: list[int], t0: float, t1: float) -> float:
+    vals = [dens[j] for j, u in enumerate(times) if t0 - 1e-9 <= u <= t1 + 1e-9]
+    return median(vals) if vals else 0.0
+
+
+def _group_returns_to_groove(
+    times: list[float],
+    dens: list[int],
+    beats: list[float],
+    classes_at: dict[float, set[str]],
+    start: float,
+    end: float,
+) -> bool:
+    bl = beat_len_at(beats, end)
+    during = _median_density_between(times, dens, start, end)
+    after = _median_density_between(times, dens, end + 0.75 * bl, end + 8 * bl)
+    before = _median_density_between(times, dens, start - 8 * bl, start - 0.75 * bl)
+    groove = before if before > 0 else after
+    if after <= 0 and before <= 0:
+        return True
+    dens_returns = after > 0 and after <= max(groove, 1.0) + 0.75 and during >= after + 1.0
+    tom_during = _window_stats(times, classes_at, start, end)[1]
+    tom_after = _window_stats(times, classes_at, end + 0.5 * bl, end + 8 * bl)[1]
+    tom_before = _window_stats(times, classes_at, start - 8 * bl, start - 0.5 * bl)[1]
+    pattern_returns = tom_during >= 0.40 and tom_after <= max(tom_before, 0.15) + 0.10
+    # If the next stretch stays as dense as the candidate, this is a new groove.
+    if after > 0 and during <= after + 0.5 and not pattern_returns:
+        return False
+    return dens_returns or pattern_returns or (after > 0 and after + 1.0 <= during)
+
+
 def detect_fills(
     hits: list[dict[str, Any]],
     beats: list[float],
@@ -140,18 +289,12 @@ def detect_fills(
     times = fill_hit_times(hits)
     if len(times) < 3:
         return []
+    classes_at = _classes_at(hits)
     dens = []
     for t in times:
         window = WINDOW_BEATS * beat_len_at(beats, t)
         dens.append(sum(1 for u in times if abs(u - t) <= window + 1e-6))
-    flag = [False] * len(times)
-    for i, t in enumerate(times):
-        bl = beat_len_at(beats, t)
-        left = [dens[j] for j, u in enumerate(times) if t - 8 * bl <= u < t - 1.0 * bl]
-        right = [dens[j] for j, u in enumerate(times) if t + 1.0 * bl < u <= t + 8 * bl]
-        ctx_vals = [median(x) for x in (left, right) if len(x) >= 2]
-        ctx = min(ctx_vals) if ctx_vals else 1.0
-        flag[i] = dens[i] >= 3 and dens[i] >= ctx + 1.5
+    flag = [_hit_is_candidate(i, times, dens, beats, classes_at) for i in range(len(times))]
     idx = [i for i, f in enumerate(flag) if f]
     if not idx:
         return []
@@ -166,15 +309,114 @@ def detect_fills(
     groups.append((start, prev))
     fills: list[dict[str, Any]] = []
     for s, p in groups:
-        while s - 1 >= 0 and times[s] - times[s - 1] <= 0.6 * beat_len_at(beats, times[s]) and dens[s - 1] >= 2:
+        groove = _pre_groove_density(times, dens, beats, times[s])
+        while (
+            s - 1 >= 0
+            and times[s] - times[s - 1] <= 0.6 * beat_len_at(beats, times[s])
+            and dens[s - 1] >= 2
+            and (
+                flag[s - 1]
+                or dens[s - 1] >= groove + 1.0
+                or _pattern_spike(times, classes_at, beats, times[s - 1])
+            )
+        ):
             s -= 1
-        while p + 1 < len(times) and times[p + 1] - times[p] <= 0.6 * beat_len_at(beats, times[p]) and dens[p + 1] >= 2:
+        while (
+            p + 1 < len(times)
+            and times[p + 1] - times[p] <= 0.6 * beat_len_at(beats, times[p])
+            and dens[p + 1] >= 2
+            and (
+                flag[p + 1]
+                or dens[p + 1] >= groove + 1.0
+                or _pattern_spike(times, classes_at, beats, times[p + 1])
+            )
+        ):
             p += 1
         group_hits = [round(times[k], 3) for k in range(s, p + 1)]
+        group_hits = _cap_fill_hits(group_hits, beats, downbeats)
         if len(group_hits) < 3:
             continue
+        if not _group_returns_to_groove(times, dens, beats, classes_at, group_hits[0], group_hits[-1]):
+            continue
         fills.append(_fill_record(group_hits, downbeats, sections))
-    return continue_fills_past_release(fills, times, dens, beats, downbeats, sections)
+    fills = continue_fills_past_release(fills, times, dens, beats, downbeats, sections, classes_at)
+    kept = []
+    for fill in fills:
+        if _group_returns_to_groove(
+            times, dens, beats, classes_at, float(fill["start"]), float(fill["end"])
+        ):
+            kept.append(fill)
+    return drop_section_covering_fills(kept, sections)
+
+
+def _cap_fill_hits(group_hits: list[float], beats: list[float], downbeats: list[float]) -> list[float]:
+    if not group_hits:
+        return group_hits
+    cap = fill_cap_s(beats, downbeats, group_hits[0])
+    start = group_hits[0]
+    return [t for t in group_hits if t - start <= cap + 1e-6]
+
+
+def drop_section_covering_fills(
+    fills: list[dict[str, Any]],
+    sections: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    if not fills or not sections:
+        return fills
+    kept: list[dict[str, Any]] = []
+    for fill in fills:
+        kind = str(fill.get("kind") or "")
+        dur = float(fill.get("duration_s") or 0.0)
+        if kind == "burst" or dur <= BURST_MAX_S + 1e-6:
+            kept.append(fill)
+            continue
+        start = float(fill.get("start") or fill.get("start_s") or 0.0)
+        end = float(fill.get("end") or fill.get("end_s") or start)
+        drop = False
+        for sec in sections:
+            a = float(sec.get("start") or 0.0)
+            b = float(sec.get("end") or 0.0)
+            span = max(b - a, 1e-6)
+            overlap = max(0.0, min(end, b) - max(start, a))
+            if overlap / span > SECTION_FILL_FRAC + 1e-9:
+                drop = True
+                break
+        if not drop:
+            kept.append(fill)
+    return kept
+
+
+def fill_coverage_report(
+    fills: list[dict[str, Any]],
+    duration: float,
+) -> dict[str, Any]:
+    dur = max(float(duration or 0.0), 1e-6)
+    spans = []
+    for fill in fills:
+        start = float(fill.get("start") or fill.get("start_s") or 0.0)
+        end = float(fill.get("end") or fill.get("end_s") or start)
+        spans.append((start, max(start, end)))
+    spans.sort()
+    covered = 0.0
+    cur_a = cur_b = None
+    for a, b in spans:
+        if cur_a is None:
+            cur_a, cur_b = a, b
+            continue
+        if a <= float(cur_b) + 1e-6:
+            cur_b = max(float(cur_b), b)
+        else:
+            covered += float(cur_b) - float(cur_a)
+            cur_a, cur_b = a, b
+    if cur_a is not None:
+        covered += float(cur_b) - float(cur_a)
+    frac = covered / dur
+    warn = frac > SONG_FILL_FRAC_WARN + 1e-9
+    return {
+        "fill_cover_s": round(covered, 3),
+        "fill_cover_frac": round(frac, 4),
+        "fill_cover_warn": warn,
+    }
 
 
 def _fill_record(
@@ -213,42 +455,67 @@ def continue_fills_past_release(
     beats: list[float],
     downbeats: list[float],
     sections: list[dict[str, Any]] | None = None,
+    classes_at: dict[float, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     if not fills:
         return fills
+    classes_at = classes_at or {}
     dens_at = {round(t, 3): dens[i] for i, t in enumerate(times)}
-    density_times = [t for t in times if dens_at.get(round(t, 3), 0) >= 2]
+    index_at = {round(t, 3): i for i, t in enumerate(times)}
+
+    def elevated_vs_groove(t: float, groove: float) -> bool:
+        d = dens_at.get(round(t, 3), 0)
+        i = index_at.get(round(t, 3))
+        pattern = False
+        if i is not None:
+            pattern = _pattern_spike(times, classes_at, beats, times[i])
+        return d >= 2 and (d >= groove + 1.0 or (pattern and d + 1e-9 >= groove))
 
     def extend_hits(hits: list[float]) -> list[float]:
         owned = [round(float(t), 3) for t in hits]
+        if not owned:
+            return owned
+        start = owned[0]
         last = owned[-1]
         rel = release_time(last, downbeats)
+        cap = fill_cap_s(beats, downbeats, start)
+        groove = _pre_groove_density(times, dens, beats, start)
         changed = True
         while changed:
             changed = False
-            for t in density_times:
+            for t in times:
                 if t <= last + 1e-9:
                     continue
+                if t - start > cap + 1e-6:
+                    break
                 bl = beat_len_at(beats, last)
                 near_last = t - last <= 1.0 * bl + 0.02
                 near_rel = rel is not None and 0.0 < t - float(rel) <= 1.0 * beat_len_at(beats, float(rel)) + 0.02
-                if near_last or near_rel:
-                    owned.append(round(t, 3))
-                    last = owned[-1]
-                    rel = release_time(last, downbeats)
-                    changed = True
-                    break
-        return owned
+                if not (near_last or near_rel):
+                    continue
+                if not elevated_vs_groove(t, groove):
+                    continue
+                owned.append(round(t, 3))
+                last = owned[-1]
+                rel = release_time(last, downbeats)
+                changed = True
+                break
+        return _cap_fill_hits(owned, beats, downbeats)
 
     def cap_after_density_rest(hits: list[float]) -> list[float]:
         owned = [round(float(t), 3) for t in hits]
-        dense = [t for t in owned if dens_at.get(round(t, 3), 0) >= FILL_DENSITY_MIN]
+        if not owned:
+            return owned
+        groove = _pre_groove_density(times, dens, beats, owned[0])
+        dense = [t for t in owned if elevated_vs_groove(t, groove)]
+        if not dense:
+            dense = [t for t in owned if dens_at.get(round(t, 3), 0) >= FILL_DENSITY_MIN]
         if not dense:
             return owned
         last_dense = dense[-1]
         limit = last_dense + 1.0 * beat_len_at(beats, last_dense) + 0.02
         capped = [t for t in owned if t <= limit + 1e-9]
-        return capped or owned
+        return _cap_fill_hits(capped or owned, beats, downbeats)
 
     extended = [_fill_record(extend_hits(list(fill.get("hits") or [])), downbeats, sections) for fill in fills]
     merged: list[dict[str, Any]] = []
@@ -263,9 +530,14 @@ def continue_fills_past_release(
         join = gap <= 1.0 * bl + 0.02 or (
             rel is not None and 0.0 <= float(fill["start"]) - float(rel) <= 1.0 * beat_len_at(beats, float(rel)) + 0.02
         )
-        if join:
-            hits = sorted({round(float(t), 3) for t in list(prev.get("hits") or []) + list(fill.get("hits") or [])})
-            merged[-1] = _fill_record(hits, downbeats, sections)
+        joined_hits = sorted({round(float(t), 3) for t in list(prev.get("hits") or []) + list(fill.get("hits") or [])})
+        cap = fill_cap_s(beats, downbeats, float(prev["start"]))
+        too_long = joined_hits and (joined_hits[-1] - joined_hits[0] > cap + 1e-6)
+        groove = _pre_groove_density(times, dens, beats, float(prev["start"]))
+        nxt = float(fill["start"])
+        groove_resumed = not elevated_vs_groove(nxt, groove)
+        if join and not too_long and not groove_resumed:
+            merged[-1] = _fill_record(_cap_fill_hits(joined_hits, beats, downbeats), downbeats, sections)
         else:
             merged.append(fill)
     # Final invariant: no release may be followed by fill-density hits within 1 beat.
@@ -273,7 +545,8 @@ def continue_fills_past_release(
     out: list[dict[str, Any]] = []
     for fill in merged:
         hits = cap_after_density_rest(extend_hits(list(fill.get("hits") or [])))
-        out.append(_fill_record(hits, downbeats, sections))
+        if len(hits) >= 3:
+            out.append(_fill_record(hits, downbeats, sections))
     return out
 
 
@@ -282,6 +555,71 @@ def _section_energy(sections: list[dict[str, Any]], t: float) -> float:
         if float(sec.get("start") or 0) - 1e-6 <= t <= float(sec.get("end") or 0) + 1e-6:
             return float(sec.get("energy") or 0.0)
     return 0.0
+
+
+def energy_level_for_section(sec: dict[str, Any], max_energy: float = 0.0) -> str:
+    existing = str(sec.get("energy_level") or "")
+    if existing in {"calm", "mid", "peak"}:
+        return existing
+    label = str(sec.get("label") or "")
+    energy = float(sec.get("energy") or 0.0)
+    if label in PEAK_LABELS:
+        return "peak"
+    if label == "buildup":
+        return "mid"
+    if label in CALM_LABELS:
+        if max_energy > 0 and energy >= 0.75 * max_energy and label == "verse":
+            return "mid"
+        return "calm"
+    if max_energy > 0 and energy >= 0.75 * max_energy:
+        return "peak"
+    if max_energy > 0 and energy <= 0.45 * max_energy:
+        return "calm"
+    return "mid"
+
+
+def annotate_section_energy_levels(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    max_e = max((float(s.get("energy") or 0.0) for s in sections), default=0.0)
+    for sec in sections:
+        sec["energy_level"] = energy_level_for_section(sec, max_e)
+    return sections
+
+
+def energy_level_at(sections: list[dict[str, Any]], t: float) -> str:
+    max_e = max((float(s.get("energy") or 0.0) for s in sections), default=0.0)
+    for sec in sections:
+        if float(sec.get("start") or 0) - 1e-6 <= t <= float(sec.get("end") or 0) + 1e-6:
+            return energy_level_for_section(sec, max_e)
+    return "mid"
+
+
+def t3_budget_per_bar(level: str) -> float:
+    if level == "calm":
+        return 0.5
+    if level == "peak":
+        return 4.0
+    return 1.0
+
+
+def is_true_burst(fill: dict[str, Any]) -> bool:
+    kind = str(fill.get("kind") or "")
+    dur = float(fill.get("duration_s") or 0.0)
+    if dur <= 0:
+        start = float(fill.get("start") or fill.get("start_s") or 0.0)
+        end = float(fill.get("end") or fill.get("end_s") or start)
+        dur = max(0.0, end - start)
+    return kind == "burst" or dur <= BURST_MAX_S + 1e-6
+
+
+def in_burst_span(t: float, fills: list[dict[str, Any]]) -> bool:
+    for fill in fills:
+        if not is_true_burst(fill):
+            continue
+        start = float(fill.get("start") or fill.get("start_s") or 0.0)
+        end = float(fill.get("end") or fill.get("end_s") or start)
+        if start - 1e-6 <= t <= end + 1e-6:
+            return True
+    return False
 
 
 def percentile(xs: list[float], p: float) -> float:
@@ -656,7 +994,12 @@ def make_event(
 
 def build_events(amap: dict[str, Any], fps: float = 30.0) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    sections = list(amap.get("sections") or [])
+    sections = annotate_section_energy_levels(list(amap.get("sections") or []))
+    amap["sections"] = sections
+    fills = list(amap.get("fills") or amap.get("drum_bursts") or [])
+    beats = [float(t) for t in (amap.get("beats") or [])]
+    downbeats = [float(t) for t in (amap.get("downbeats") or [])]
+    t3_used: dict[tuple[int, int], int] = {}
     for i, sec in enumerate(sections):
         if i == 0:
             continue
@@ -664,11 +1007,32 @@ def build_events(amap: dict[str, Any], fps: float = 30.0) -> list[dict[str, Any]
     for drop in amap.get("drop_downbeats") or []:
         t = float(drop["t"] if isinstance(drop, dict) else drop)
         events.append(make_event(t, "drop", "mix", 1.0))
-    for i, fill in enumerate(amap.get("fills") or amap.get("drum_bursts") or []):
+    for i, fill in enumerate(fills):
         gid = f"fill-{i}"
         rel = fill.get("release_s")
+        burst = is_true_burst(fill)
         for hit in fill.get("hits") or []:
-            events.append(make_event(float(hit), "fill_hit", "drums", 0.85, group_id=gid, release_s=rel, tier=3))
+            t = float(hit)
+            level = energy_level_at(sections, t)
+            if burst:
+                tier = 3
+            elif level == "calm":
+                tier = 2
+            else:
+                bar = bar_len_at(beats, downbeats, t)
+                bar_i = int(math.floor(t / max(bar, 1e-3)))
+                key = (bar_i, 0)
+                used = t3_used.get(key, 0)
+                budget = t3_budget_per_bar(level)
+                allow = used < 1 if budget < 1.0 else used < budget - 1e-9
+                if budget < 1.0:
+                    allow = used < 1 and (bar_i % 2 == 0)
+                if allow:
+                    t3_used[key] = used + 1
+                    tier = 3
+                else:
+                    tier = 2
+            events.append(make_event(t, "fill_hit", "drums", 0.85, group_id=gid, release_s=rel, tier=tier))
         if rel is not None:
             tier = 3 if fill.get("release_kind") == "settle" else 4
             events.append(make_event(float(rel), "fill_release", "drums", 0.95, group_id=gid, release_s=rel, tier=tier))
@@ -714,7 +1078,33 @@ def build_events(amap: dict[str, Any], fps: float = 30.0) -> list[dict[str, Any]
                 item["lyric"] = text
             events.append(item)
     events.sort(key=lambda e: (float(e["t"]), str(e.get("type"))))
+    events = merge_short_shot_events(events, beats, fills)
     return apply_priority(events, fps=fps)
+
+
+def merge_short_shot_events(
+    events: list[dict[str, Any]],
+    beats: list[float],
+    fills: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    last_cut = -1e9
+    out: list[dict[str, Any]] = []
+    for event in events:
+        item = dict(event)
+        tier = int(item.get("tier") or 0)
+        t = float(item["t"])
+        typ = str(item.get("type") or "")
+        hard = typ in {"drop", "section", "gap_shot", "vocal_chop", "untranscribed_vocal", "chart_kiai"}
+        if tier >= 3 and not hard and not in_burst_span(t, fills):
+            min_shot = MIN_SHOT_BEATS * beat_len_at(beats, t)
+            if t - last_cut < min_shot - 1e-6:
+                item["tier"] = 2
+            else:
+                last_cut = t
+        elif tier >= 3:
+            last_cut = t
+        out.append(item)
+    return out
 
 
 def tag_gap_fill_sequence(gaps: list[dict[str, Any]], fills: list[dict[str, Any]], beats: list[float]) -> list[dict[str, Any]]:

@@ -17,6 +17,7 @@ W, H = 160, 90
 FPS_DEFAULT = 30.0
 FREEZE_S = 0.25
 STATIC_MAD = 1.2
+IDENTICAL_MAD = 0.18
 LYRIC_MIN_H = 8
 LYRIC_MIN_W = 10
 LYRIC_MIN_CONTRAST = 42.0
@@ -25,6 +26,11 @@ MOVE_FRAC = 0.12
 SCALE_FRAC = 0.25
 ROTATE_DEG = 10.0
 OCR_SAMPLE_LIMIT = 12
+STROBE_S = 0.25
+MIN_SHOT_BEATS = 1.0
+BURST_MAX_S = 1.2
+TELEPORT_FRAC = 0.30
+CUT_DENSITY_SLACK = 1.35
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -579,6 +585,166 @@ def ocr_spot_check(
     return misses, ""
 
 
+def _fill_duration(fill: dict[str, Any]) -> float:
+    if fill.get("duration_s") is not None:
+        return float(fill.get("duration_s") or 0.0)
+    start = float(fill.get("start") or fill.get("start_s") or 0.0)
+    end = float(fill.get("end") or fill.get("end_s") or start)
+    return max(0.0, end - start)
+
+
+def is_true_burst(fill: dict[str, Any]) -> bool:
+    return str(fill.get("kind") or "") == "burst" or _fill_duration(fill) <= BURST_MAX_S + 1e-6
+
+
+def burst_spans(amap: dict[str, Any]) -> list[tuple[float, float]]:
+    spans = []
+    for fill in amap.get("fills") or amap.get("drum_bursts") or []:
+        if not is_true_burst(fill):
+            continue
+        start = float(fill.get("start") or fill.get("start_s") or 0.0)
+        end = float(fill.get("end") or fill.get("end_s") or start)
+        spans.append((start, end))
+    return spans
+
+
+def in_spans(t: float, spans: list[tuple[float, float]]) -> bool:
+    return any(a - 1e-6 <= t <= b + 1e-6 for a, b in spans)
+
+
+def section_level(amap: dict[str, Any], t: float) -> str:
+    sections = list(amap.get("sections") or [])
+    max_e = max((float(s.get("energy") or 0.0) for s in sections), default=0.0)
+    for sec in sections:
+        if float(sec.get("start") or 0) - 1e-6 <= t <= float(sec.get("end") or 0) + 1e-6:
+            level = str(sec.get("energy_level") or "")
+            if level in {"calm", "mid", "peak"}:
+                return level
+            label = str(sec.get("label") or "")
+            if label in {"drop", "peak", "chorus"}:
+                return "peak"
+            if label == "buildup":
+                return "mid"
+            if label in {"intro", "verse", "bridge", "breakdown", "outro"}:
+                return "calm"
+            energy = float(sec.get("energy") or 0.0)
+            if max_e > 0 and energy >= 0.75 * max_e:
+                return "peak"
+            if max_e > 0 and energy <= 0.45 * max_e:
+                return "calm"
+            return "mid"
+    return "mid"
+
+
+def t3_cap_per_bar(level: str) -> float:
+    if level == "calm":
+        return 0.5
+    if level == "peak":
+        return 4.0
+    return 1.0
+
+
+def visual_cuts(
+    mad: Any,
+    layout: Any,
+    hist: Any,
+    structure: Any,
+    fps: float,
+) -> list[int]:
+    cuts: list[int] = []
+    for i in range(1, len(mad)):
+        m = measure_at(mad, layout, hist, i / fps, fps, structure)
+        if hit_t3(
+            m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+        ) or hit_t4(
+            m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+        ):
+            if not cuts or i - cuts[-1] > 2:
+                cuts.append(i)
+    return cuts
+
+
+def check_pacing(
+    cuts: list[int],
+    amap: dict[str, Any],
+    fps: float,
+) -> list[dict[str, Any]]:
+    misses: list[dict[str, Any]] = []
+    bursts = burst_spans(amap)
+    times = [c / fps for c in cuts]
+    for a, b in zip(times, times[1:]):
+        dt = b - a
+        mid = 0.5 * (a + b)
+        if in_spans(mid, bursts) or in_spans(a, bursts) or in_spans(b, bursts):
+            continue
+        if dt < STROBE_S - 1e-6:
+            misses.append({"t": round(a, 3), "type": "strobe", "tier": 3, "dt": round(dt, 3)})
+        min_shot = MIN_SHOT_BEATS * beat_len(amap, a)
+        if dt + 1e-6 < min_shot:
+            misses.append({"t": round(a, 3), "type": "short_shot", "tier": 3, "dt": round(dt, 3), "min_shot": round(min_shot, 3)})
+    sections = list(amap.get("sections") or [])
+    if not sections:
+        duration = (times[-1] if times else 0.0) + 1.0
+        sections = [{"start": 0.0, "end": duration, "label": "", "energy": 0.5, "energy_level": "mid"}]
+    downs = [float(x) for x in (amap.get("downbeats") or [])]
+    for sec in sections:
+        start = float(sec.get("start") or 0.0)
+        end = float(sec.get("end") or start)
+        span = max(end - start, 1e-3)
+        level = section_level(amap, 0.5 * (start + end))
+        if len(downs) >= 2:
+            bar = median([downs[i + 1] - downs[i] for i in range(len(downs) - 1)]) or 2.0
+        else:
+            bar = 4.0 * beat_len(amap, start)
+        n_bars = max(span / max(bar, 1e-3), 0.25)
+        n_cuts = sum(1 for t in times if start - 1e-6 <= t <= end + 1e-6 and not in_spans(t, bursts))
+        cap = t3_cap_per_bar(level) * n_bars
+        if n_cuts > cap * CUT_DENSITY_SLACK + 1.0:
+            misses.append(
+                {
+                    "t": round(start, 3),
+                    "type": "cut_density",
+                    "tier": 3,
+                    "level": level,
+                    "cuts": n_cuts,
+                    "cap": round(cap, 3),
+                }
+            )
+    return misses
+
+
+def check_subject_teleports(
+    manifest: dict[str, Any],
+    amap: dict[str, Any],
+    fps: float,
+) -> list[dict[str, Any]]:
+    misses: list[dict[str, Any]] = []
+    subjects = [item for item in (manifest.get("subjects") or []) if isinstance(item, dict)]
+    if len(subjects) < 2:
+        return misses
+    frame_w = float(manifest.get("frame_w") or manifest.get("width") or 1920)
+    hard = []
+    for event in amap.get("events") or []:
+        typ = str(event.get("type") or "")
+        if typ in {"drop", "section", "gap_shot", "vocal_chop", "untranscribed_vocal", "chart_kiai"} or (
+            typ == "fill_hit" and in_spans(float(event["t"]), burst_spans(amap))
+        ):
+            hard.append(float(event["t"]))
+    ordered = sorted(subjects, key=lambda s: int(s.get("start_frame", s.get("frame", 0)) or 0))
+    for prev, cur in zip(ordered, ordered[1:]):
+        f0 = int(prev.get("end_frame", prev.get("start_frame", 0)) or 0)
+        f1 = int(cur.get("start_frame", cur.get("frame", 0)) or 0)
+        if f1 - f0 > 2:
+            continue
+        c0 = _center(_bbox(prev))
+        c1 = _center(_bbox(cur))
+        dx = abs(c1[0] - c0[0]) / max(frame_w, 1.0)
+        t = f1 / max(fps, 1.0)
+        if dx >= TELEPORT_FRAC and not any(abs(t - h) <= 2.0 / fps for h in hard):
+            misses.append({"t": round(t, 3), "type": "subject_teleport", "tier": 3, "dx": round(dx, 3)})
+    return misses
+
+
 def qa_map(
     frames: Any,
     amap: dict[str, Any],
@@ -610,22 +776,36 @@ def qa_map(
             )
     for fill in amap.get("fills") or amap.get("drum_bursts") or []:
         hits = [float(t) for t in (fill.get("hits") or [])]
+        burst = is_true_burst(fill)
         hit_ok = []
         for t in hits:
             m = measure_at(mad, layout, hist, t, fps, structure)
-            hit_ok.append(
-                hit_t3(
+            if burst:
+                hit_ok.append(
+                    hit_t3(
+                        m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+                    )
+                    or hit_t4(
+                        m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+                    )
+                )
+            else:
+                hit_ok.append(hit_t2(m["mad"], m["mad_med"]) or hit_t3(
                     m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
-                )
-                or hit_t4(
-                    m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
-                )
-            )
+                ))
         if hits:
             ratio = sum(1 for x in hit_ok if x) / len(hit_ok)
             consec_miss = any((not hit_ok[i]) and (not hit_ok[i + 1]) for i in range(len(hit_ok) - 1))
             if ratio < 0.80 or consec_miss:
-                misses.append({"t": hits[0], "type": "fill_coverage", "tier": 3, "ratio": round(ratio, 3)})
+                misses.append(
+                    {
+                        "t": hits[0],
+                        "type": "fill_coverage",
+                        "tier": 3 if burst else 2,
+                        "ratio": round(ratio, 3),
+                        "kind": "burst" if burst else "fill",
+                    }
+                )
         rel = fill.get("release_s")
         if rel is not None:
             # Release must land a world/scene change on release_s within ±1 frame.
@@ -678,18 +858,32 @@ def qa_map(
         i1 = min(len(mad), int(round(float(gap["end_s"]) * fps)))
         if i1 > i0 and float(max(mad[i] for i in range(i0, i1))) > 8.0:
             misses.append({"t": gap["start_s"], "type": "gap_motion", "tier": 0})
-    run = 0
+    freeze_run = 0
+    low_run = 0
     freeze_limit = max(1, int(round(FREEZE_S * fps)))
+    warnings: list[dict[str, Any]] = []
     for i in range(1, len(mad)):
         t = i / fps
         in_gap = any(a - 1e-6 <= t <= b + 1e-6 for a, b in gap_spans)
-        if (not in_gap) and float(mad[i]) < STATIC_MAD:
-            run += 1
-            if run > freeze_limit:
+        mad_i = float(mad[i])
+        if (not in_gap) and mad_i < IDENTICAL_MAD:
+            freeze_run += 1
+            low_run = 0
+            if freeze_run > freeze_limit:
                 misses.append({"t": round(t, 3), "type": "freeze", "tier": 0})
-                run = 0
+                freeze_run = 0
+        elif (not in_gap) and mad_i < STATIC_MAD:
+            low_run += 1
+            freeze_run = 0
+            if low_run > freeze_limit:
+                misses.append({"t": round(t, 3), "type": "low_motion", "tier": 0})
+                warnings.append({"t": round(t, 3), "type": "low_motion", "mad": round(mad_i, 3)})
+                low_run = 0
         else:
-            run = 0
+            freeze_run = 0
+            low_run = 0
+    visual_cut_frames = visual_cuts(mad, layout, hist, structure, fps)
+    misses.extend(check_pacing(visual_cut_frames, amap, fps))
     for buildup in amap.get("buildups") or []:
         start = float(buildup["start"])
         end = float(buildup["end"])
@@ -763,11 +957,14 @@ def qa_map(
     if manifest is not None:
         misses.extend(check_text_manifest(manifest, amap, extra_allowed))
         misses.extend(check_hit_moves(manifest, amap, fps))
+        misses.extend(check_subject_teleports(manifest, amap, fps))
     return {
         "ok": not misses,
         "misses": misses,
+        "warnings": warnings,
         "n_events": len(events),
         "n_required": len(required),
+        "n_cuts": len(visual_cut_frames),
         "median_mad": round(median([float(x) for x in mad[1:]]), 3),
         "median_layout": round(median([float(x) for x in layout[1:]]), 3),
         "median_structure": round(median([float(x) for x in structure[1:]]), 3),

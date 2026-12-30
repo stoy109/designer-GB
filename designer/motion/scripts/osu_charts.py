@@ -663,17 +663,17 @@ def chart_events_from_parsed(chart: dict[str, Any]) -> list[dict[str, Any]]:
         if mode == 1 and finish:
             hint = "accent"
             typ = "chart_accent"
-            tier = 3
+            tier = 2
             strength = 0.9
         elif mode == 3 and len(chord) >= 2:
             hint = "accent"
             typ = "chart_accent"
-            tier = 3
+            tier = 2
             strength = 0.88
         elif obj.get("slider") and finish:
             hint = "accent"
             typ = "chart_accent"
-            tier = 3
+            tier = 2
             strength = 0.8
         elif mode == 1 and whistle_or_clap:
             hint = "kat"
@@ -692,7 +692,20 @@ def chart_events_from_parsed(chart: dict[str, Any]) -> list[dict[str, Any]]:
                 "kiai": _in_kiai(t, spans),
             }
         )
-    # dense streams -> fills
+        if obj.get("new_combo"):
+            events.append(
+                {
+                    "t": round(t, 3),
+                    "type": "chart_phrase",
+                    "stem": "mix",
+                    "strength": 0.7,
+                    "tier": 2,
+                    "mode": MODE_NAME.get(mode, str(mode)),
+                    "hint": "phrase_start",
+                    "kiai": _in_kiai(t, spans),
+                }
+            )
+    # dense streams -> accent runs, not cuts
     i = 0
     while i < len(times):
         j = i
@@ -707,9 +720,9 @@ def chart_events_from_parsed(chart: dict[str, Any]) -> list[dict[str, Any]]:
                         "type": "chart_stream",
                         "stem": "drums",
                         "strength": 0.82,
-                        "tier": 3,
+                        "tier": 2,
                         "mode": MODE_NAME.get(mode, str(mode)),
-                        "hint": "fill",
+                        "hint": "accent_run",
                     }
                 )
             i = j + 1

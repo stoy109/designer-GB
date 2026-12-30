@@ -170,6 +170,10 @@ class OsuParserTests(unittest.TestCase):
         self.assertIn("chart_kiai", types)
         self.assertIn("chart_accent", types)
         self.assertIn("chart_hold", types)
+        accents = [e for e in events if e["type"] == "chart_accent"]
+        self.assertTrue(accents)
+        self.assertTrue(all(int(e.get("tier") or 0) == 2 for e in accents), accents)
+        self.assertTrue(any(e["type"] == "chart_phrase" for e in events), events)
         kiai = [e for e in events if e["type"] == "chart_kiai"]
         self.assertAlmostEqual(float(kiai[0]["t"]), 3.0, places=3)
 
