@@ -37,6 +37,11 @@ def die(msg: str, code: int = 1) -> None:
     raise SystemExit(code)
 
 
+PYTORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
+ADTOF_GIT = "git+https://github.com/xavriley/ADTOF-pytorch.git"
+LIGHT_INSTALL_TIMEOUT_S = 600
+
+
 def need(module: str, pip_name: str | None = None) -> Any:
     try:
         return __import__(module)
@@ -48,9 +53,94 @@ def need(module: str, pip_name: str | None = None) -> Any:
         )
 
 
+def light_tool_available(name: str) -> bool:
+    try:
+        if name == "beat_this":
+            __import__("torch")
+            __import__("beat_this")
+            return True
+        if name == "adtof":
+            __import__("adtof_pytorch")
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _pip_install(args: list[str]) -> tuple[bool, str]:
+    cmd = [sys.executable, "-m", "pip", "install", *args]
+    print("light-tools: " + " ".join(cmd), file=sys.stderr)
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=LIGHT_INSTALL_TIMEOUT_S,
+        )
+    except Exception as e:  # noqa: BLE001 — install must never crash analysis
+        return False, str(e)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "pip failed").strip().splitlines()
+        return False, err[-1] if err else "pip failed"
+    return True, ""
+
+
+def ensure_light_tools(want_beat_this: bool = True, want_adtof: bool = True) -> dict[str, Any]:
+    status: dict[str, Any] = {
+        "install_attempted": False,
+        "beat_this": False,
+        "adtof": False,
+        "beat_this_error": "",
+        "adtof_error": "",
+        "skipped": False,
+    }
+    if os.environ.get("DESIGNER_SKIP_LIGHT_INSTALL") == "1":
+        status["skipped"] = True
+        status["beat_this"] = light_tool_available("beat_this") if want_beat_this else False
+        status["adtof"] = light_tool_available("adtof") if want_adtof else False
+        if want_beat_this and not status["beat_this"]:
+            status["beat_this_error"] = "install skipped"
+        if want_adtof and not status["adtof"]:
+            status["adtof_error"] = "install skipped"
+        return status
+
+    if want_beat_this:
+        if light_tool_available("beat_this"):
+            status["beat_this"] = True
+        else:
+            status["install_attempted"] = True
+            ok_torch, err_torch = _pip_install(
+                ["torch", "torchaudio", "--index-url", PYTORCH_CPU_INDEX]
+            )
+            ok_bt, err_bt = _pip_install(["beat-this"])
+            if not ok_torch and not err_bt:
+                err_bt = err_torch
+            if ok_bt and light_tool_available("beat_this"):
+                status["beat_this"] = True
+            else:
+                status["beat_this_error"] = err_bt or err_torch or "Beat This! import failed after install"
+                print(f"light-tools: Beat This! fallback ({status['beat_this_error']})", file=sys.stderr)
+
+    if want_adtof:
+        if light_tool_available("adtof"):
+            status["adtof"] = True
+        else:
+            status["install_attempted"] = True
+            if not light_tool_available("beat_this"):
+                _pip_install(["torch", "torchaudio", "--index-url", PYTORCH_CPU_INDEX])
+            ok_ad, err_ad = _pip_install([ADTOF_GIT])
+            if ok_ad and light_tool_available("adtof"):
+                status["adtof"] = True
+            else:
+                status["adtof_error"] = err_ad or "ADTOF import failed after install"
+                print(f"light-tools: ADTOF fallback ({status['adtof_error']})", file=sys.stderr)
+    return status
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Default Beat This! beats with librosa fallback; --tier 1 forces librosa."
+        description="Default Beat This! beats with install-then-librosa fallback; --tier 1 forces librosa."
     )
     p.add_argument("audio", help="input audio file")
     p.add_argument("--out", default="audio-map.json", help="output audio-map.json path")
@@ -59,7 +149,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         choices=(0, 1, 2),
         default=0,
-        help="0=Beat This! if installed else librosa (default), 1=librosa, 2=require Beat This!",
+        help="0=attempt Beat This! install then librosa fallback (default), 1=librosa, 2=require Beat This!",
     )
     p.add_argument("--checkpoint", default="final0", help="beat-this checkpoint (final0 or small0)")
     p.add_argument("--plots", default="", help="directory for overview/detail PNGs")
@@ -621,6 +711,17 @@ def refresh_kinetic_events(amap: dict[str, Any]) -> None:
     amap["event_table"] = build_event_table(amap)
 
 
+def write_mono_wav(path: str, y: Any, sr: int) -> None:
+    np = need("numpy")
+    pcm = np.clip(np.asarray(y, dtype=np.float32), -1, 1)
+    pcm_i16 = (pcm * 32767).astype(np.int16)
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm_i16.tobytes())
+
+
 def classify_drums(amap: dict[str, Any], y: Any, sr: int) -> None:
     meta = amap.get("stems_meta") if isinstance(amap.get("stems_meta"), dict) else {}
     paths = meta.get("stems") if isinstance(meta.get("stems"), dict) else {}
@@ -628,24 +729,44 @@ def classify_drums(amap: dict[str, Any], y: Any, sr: int) -> None:
     source = "band-split"
     hits: list[dict[str, Any]] | None = None
     wav_for_adtof = drum_path if drum_path and os.path.isfile(str(drum_path)) else None
-    if wav_for_adtof:
+    analysis = amap.setdefault("analysis", {})
+    tmp_mix = None
+    try:
+        if not wav_for_adtof:
+            tmp_mix = tempfile.NamedTemporaryFile(prefix="adtof-mix-", suffix=".wav", delete=False)
+            tmp_mix.close()
+            write_mono_wav(tmp_mix.name, y, sr)
+            wav_for_adtof = tmp_mix.name
         hits = kinetic.transcribe_adtof(str(wav_for_adtof))
         if hits:
             source = "adtof"
-            amap.setdefault("analysis", {})["adtof_license"] = "non-commercial"
+            analysis["adtof_license"] = "non-commercial"
+            analysis["adtof_error"] = ""
+        elif not analysis.get("adtof_error"):
+            analysis["adtof_error"] = "ADTOF run failed"
+    finally:
+        if tmp_mix is not None:
+            try:
+                os.unlink(tmp_mix.name)
+            except OSError:
+                pass
     if not hits:
         onsets = drum_onset_source(amap)
         audio = y
-        if wav_for_adtof:
+        drum_file = paths.get("drums") if paths else None
+        if drum_file and os.path.isfile(str(drum_file)):
             try:
-                audio = load_mono_at_sr(str(wav_for_adtof), sr)
+                audio = load_mono_at_sr(str(drum_file), sr)
             except SystemExit:
                 audio = y
         hits = kinetic.classify_band_onsets(audio, sr, onsets)
         source = "band-split"
-        amap.setdefault("analysis", {})["drum_class_fallback"] = True
+        analysis["drum_class_fallback"] = True
+        if not analysis.get("adtof_error"):
+            analysis["adtof_error"] = "ADTOF unavailable; used band-split"
     amap["drum_hits"] = hits
-    amap.setdefault("analysis", {})["drum_hits_source"] = source
+    analysis["drum_hits_source"] = source
+    analysis["adtof_license"] = "non-commercial"
 
 
 def attach_kinetic_events(amap: dict[str, Any], y: Any, sr: int) -> None:
@@ -1752,17 +1873,23 @@ def main() -> None:
         downbeat_confidence = "low"
         beat_source = "librosa"
         want_bt = args.tier in (0, 2)
+        light = ensure_light_tools(want_beat_this=want_bt, want_adtof=True)
+        beat_this_error = str(light.get("beat_this_error") or "")
+        adtof_error = str(light.get("adtof_error") or "")
         if want_bt:
             try:
                 t2_beats, t2_downs = analyze_tier2(wav_path, args.checkpoint)
-            except SystemExit:
+            except SystemExit as e:
                 if args.tier == 2:
                     raise
                 t2_beats, t2_downs = [], []
-            except Exception:
+                beat_this_error = beat_this_error or str(e) or "Beat This! unavailable"
+            except Exception as e:  # noqa: BLE001 — fallback after logged run failure
                 if args.tier == 2:
                     raise
                 t2_beats, t2_downs = [], []
+                beat_this_error = beat_this_error or f"Beat This! run failed: {e}"
+                print(f"light-tools: Beat This! run failed ({e})", file=sys.stderr)
             if t2_beats:
                 beats = round_list(t2_beats)
                 downbeats = round_list(t2_downs) if t2_downs else downbeats
@@ -1770,6 +1897,9 @@ def main() -> None:
                 engine = f"beat-this:{args.checkpoint}+{tier1['engine']}"
                 downbeat_confidence = "high"
                 beat_source = "beat-this"
+                beat_this_error = ""
+            elif not beat_this_error:
+                beat_this_error = "Beat This! returned no beats"
 
         amap: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
@@ -1786,6 +1916,10 @@ def main() -> None:
                 "drop_time": tier1.get("drop_time"),
                 "beat_source": beat_source,
                 "downbeat_confidence": downbeat_confidence,
+                "light_install_attempted": bool(light.get("install_attempted")),
+                "beat_this_error": beat_this_error,
+                "adtof_error": adtof_error,
+                "adtof_license": "non-commercial",
             },
             "bars": [],
             "bpm": bpm,

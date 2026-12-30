@@ -162,31 +162,97 @@ def detect_fills(
         group_hits = [round(times[k], 3) for k in range(s, p + 1)]
         if len(group_hits) < 3:
             continue
-        last = group_hits[-1]
+        fills.append(_fill_record(group_hits, downbeats, sections))
+    return continue_fills_past_release(fills, times, dens, beats, downbeats, sections)
+
+
+def _fill_record(
+    group_hits: list[float],
+    downbeats: list[float],
+    sections: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    last = group_hits[-1]
+    rel = release_time(last, downbeats)
+    kind = "burst" if (group_hits[-1] - group_hits[0]) <= 1.2 else "fill"
+    release_kind = "payoff"
+    if rel is not None and sections:
+        before = _section_energy(sections, last)
+        after = _section_energy(sections, rel + 0.05)
+        if after + 1e-6 < before * 0.85:
+            release_kind = "settle"
+    return {
+        "start": group_hits[0],
+        "end": last,
+        "start_s": group_hits[0],
+        "end_s": last,
+        "duration_s": round(last - group_hits[0], 3),
+        "hits": group_hits,
+        "count": len(group_hits),
+        "kind": kind,
+        "stem": "drums",
+        "release_s": rel,
+        "release_kind": release_kind,
+    }
+
+
+def continue_fills_past_release(
+    fills: list[dict[str, Any]],
+    times: list[float],
+    dens: list[int],
+    beats: list[float],
+    downbeats: list[float],
+    sections: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    if not fills:
+        return fills
+    dens_at = {round(t, 3): dens[i] for i, t in enumerate(times)}
+    density_times = [t for t in times if dens_at.get(round(t, 3), 0) >= 2]
+
+    def extend_hits(hits: list[float]) -> list[float]:
+        owned = [round(float(t), 3) for t in hits]
+        last = owned[-1]
         rel = release_time(last, downbeats)
-        kind = "burst" if (group_hits[-1] - group_hits[0]) <= 1.2 else "fill"
-        release_kind = "payoff"
-        if rel is not None and sections:
-            before = _section_energy(sections, last)
-            after = _section_energy(sections, rel + 0.05)
-            if after + 1e-6 < before * 0.85:
-                release_kind = "settle"
-        fills.append(
-            {
-                "start": group_hits[0],
-                "end": last,
-                "start_s": group_hits[0],
-                "end_s": last,
-                "duration_s": round(last - group_hits[0], 3),
-                "hits": group_hits,
-                "count": len(group_hits),
-                "kind": kind,
-                "stem": "drums",
-                "release_s": rel,
-                "release_kind": release_kind,
-            }
+        changed = True
+        while changed:
+            changed = False
+            for t in density_times:
+                if t <= last + 1e-9:
+                    continue
+                bl = beat_len_at(beats, last)
+                near_last = t - last <= 1.0 * bl + 0.02
+                near_rel = rel is not None and 0.0 < t - float(rel) <= 1.0 * beat_len_at(beats, float(rel)) + 0.02
+                if near_last or near_rel:
+                    owned.append(round(t, 3))
+                    last = owned[-1]
+                    rel = release_time(last, downbeats)
+                    changed = True
+                    break
+        return owned
+
+    extended = [_fill_record(extend_hits(list(fill.get("hits") or [])), downbeats, sections) for fill in fills]
+    merged: list[dict[str, Any]] = []
+    for fill in extended:
+        if not merged:
+            merged.append(fill)
+            continue
+        prev = merged[-1]
+        gap = float(fill["start"]) - float(prev["end"])
+        bl = beat_len_at(beats, float(prev["end"]))
+        rel = prev.get("release_s")
+        join = gap <= 1.0 * bl + 0.02 or (
+            rel is not None and 0.0 <= float(fill["start"]) - float(rel) <= 1.0 * beat_len_at(beats, float(rel)) + 0.02
         )
-    return fills
+        if join:
+            hits = sorted({round(float(t), 3) for t in list(prev.get("hits") or []) + list(fill.get("hits") or [])})
+            merged[-1] = _fill_record(hits, downbeats, sections)
+        else:
+            merged.append(fill)
+    # Final invariant: no release may be followed by fill-density hits within 1 beat.
+    out: list[dict[str, Any]] = []
+    for fill in merged:
+        hits = extend_hits(list(fill.get("hits") or []))
+        out.append(_fill_record(hits, downbeats, sections))
+    return out
 
 
 def _section_energy(sections: list[dict[str, Any]], t: float) -> float:
@@ -614,6 +680,17 @@ def build_events(amap: dict[str, Any], fps: float = 30.0) -> list[dict[str, Any]
             events.append(make_event(float(hit), "trill", "other", 0.6, tier=2))
     for item in amap.get("micro_dropouts") or []:
         events.append(make_event(float(item["start_s"]), "dropout", str(item.get("lead_stem") or "mix"), 0.6, tier=3))
+    for line in amap.get("lyrics") or []:
+        words = line.get("words") or []
+        timed = [w for w in words if isinstance(w, dict) and w.get("start") is not None]
+        if not timed and line.get("start") is not None:
+            timed = [{"start": line.get("start"), "text": line.get("text") or ""}]
+        for word in timed:
+            item = make_event(float(word["start"]), "lyric", "vocals", 0.55, tier=2)
+            text = str(word.get("text") or "").strip()
+            if text:
+                item["lyric"] = text
+            events.append(item)
     events.sort(key=lambda e: (float(e["t"]), str(e.get("type"))))
     return apply_priority(events, fps=fps)
 

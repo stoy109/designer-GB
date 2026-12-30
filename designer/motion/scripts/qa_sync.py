@@ -14,6 +14,9 @@ W, H = 160, 90
 FPS_DEFAULT = 30.0
 FREEZE_S = 0.25
 STATIC_MAD = 1.2
+LYRIC_MIN_H = 8
+LYRIC_MIN_W = 10
+LYRIC_MIN_CONTRAST = 42.0
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -58,7 +61,32 @@ def decode_gray(path: str, fps: float) -> Any:
     return np.frombuffer(proc.stdout, dtype=np.uint8)[: n * W * H].reshape(n, H, W).astype(np.float32)
 
 
-def features(frames: Any) -> tuple[Any, Any, Any]:
+def _edge_map(frame: Any) -> Any:
+    import numpy as np
+
+    gx = np.zeros_like(frame)
+    gy = np.zeros_like(frame)
+    gx[:, 1:] = np.abs(frame[:, 1:] - frame[:, :-1])
+    gy[1:, :] = np.abs(frame[1:, :] - frame[:-1, :])
+    return np.maximum(gx, gy)
+
+
+def _region_mass(edge: Any) -> Any:
+    import numpy as np
+
+    # 3x3 occupancy of edge energy: composition, not a sliding sub-bar.
+    ys = np.array_split(edge, 3, axis=0)
+    cells = []
+    for row in ys:
+        xs = np.array_split(row, 3, axis=1)
+        for cell in xs:
+            cells.append(float(cell.mean()) if cell.size else 0.0)
+    mass = np.asarray(cells, dtype=np.float32)
+    total = float(mass.sum()) + 1e-6
+    return mass / total
+
+
+def features(frames: Any) -> tuple[Any, Any, Any, Any]:
     import numpy as np
 
     n = len(frames)
@@ -71,15 +99,36 @@ def features(frames: Any) -> tuple[Any, Any, Any]:
     layout = np.zeros(n, dtype=np.float32)
     layout[1:] = np.abs(normed[1:] - normed[:-1]).mean(axis=(1, 2))
     hist = np.zeros(n, dtype=np.float32)
+    structure = np.zeros(n, dtype=np.float32)
     prev = None
+    prev_edge = None
+    prev_mass = None
+    prev_c = None
     for i in range(n):
         h, _ = np.histogram(frames[i], bins=16, range=(0, 255))
         h = h.astype(np.float32)
         h /= max(float(h.sum()), 1.0)
+        edge = _edge_map(frames[i])
+        mass = _region_mass(edge)
+        yy, xx = np.mgrid[0:H, 0:W]
+        weight = edge + 1e-6
+        cy = float((yy * weight).sum() / weight.sum())
+        cx = float((xx * weight).sum() / weight.sum())
         if prev is not None:
             hist[i] = 0.5 * float(np.abs(h - prev).sum())
+            edge_delta = float(np.abs(edge - prev_edge).mean()) / 255.0
+            mass_delta = float(np.abs(mass - prev_mass).sum())
+            shift = math_hypot(cx - prev_c[0], cy - prev_c[1]) / max(W, H)
+            structure[i] = 0.45 * mass_delta + 0.35 * edge_delta + 0.20 * shift
         prev = h
-    return mad, layout, hist
+        prev_edge = edge
+        prev_mass = mass
+        prev_c = (cx, cy)
+    return mad, layout, hist, structure
+
+
+def math_hypot(a: float, b: float) -> float:
+    return (a * a + b * b) ** 0.5
 
 
 def local_median(series: Any, idx: int, fps: float) -> float:
@@ -98,52 +147,163 @@ def window_max(series: Any, idx: int) -> float:
     return float(max(series[i] for i in range(lo, hi)))
 
 
-def hit_t4(mad: float, layout: float, hist: float, mad_med: float, lay_med: float) -> bool:
-    return (
+def composition_changed(structure: float, structure_med: float, hist: float = 0.0) -> bool:
+    # Background/world cuts change the histogram even when the frame is flat.
+    # Sliding a small sub-region does not.
+    return hist >= 0.35 or structure >= max(0.10, 2.4 * structure_med)
+
+
+def hit_t4(
+    mad: float,
+    layout: float,
+    hist: float,
+    mad_med: float,
+    lay_med: float,
+    structure: float = 1.0,
+    structure_med: float = 0.0,
+) -> bool:
+    motion = (
         layout >= max(0.45, 3.0 * lay_med)
         or hist >= 0.6
         or mad >= max(30.0, 4.0 * mad_med)
     )
+    return motion and composition_changed(structure, structure_med, hist)
 
 
-def hit_t3(mad: float, layout: float, mad_med: float, lay_med: float) -> bool:
-    return layout >= max(0.25, 2.5 * lay_med) or mad >= max(12.0, 3.0 * mad_med)
+def hit_t3(
+    mad: float,
+    layout: float,
+    mad_med: float,
+    lay_med: float,
+    structure: float = 1.0,
+    structure_med: float = 0.0,
+    hist: float = 0.0,
+) -> bool:
+    motion = layout >= max(0.25, 2.5 * lay_med) or mad >= max(12.0, 3.0 * mad_med)
+    return motion and composition_changed(structure, structure_med, hist)
 
 
 def hit_t2(mad: float, mad_med: float) -> bool:
     return mad >= max(6.0, 2.0 * mad_med)
 
 
-def measure_at(mad: Any, layout: Any, hist: Any, t: float, fps: float) -> dict[str, float]:
+def measure_at(
+    mad: Any,
+    layout: Any,
+    hist: Any,
+    t: float,
+    fps: float,
+    structure: Any | None = None,
+) -> dict[str, float]:
     idx = int(round(float(t) * fps))
     idx = min(max(idx, 1), len(mad) - 1)
-    return {
+    out = {
         "frame": idx,
         "mad": window_max(mad, idx),
         "layout": window_max(layout, idx),
         "hist": window_max(hist, idx),
         "mad_med": local_median(mad, idx, fps),
         "layout_med": local_median(layout, idx, fps),
+        "structure": 0.0,
+        "structure_med": 0.0,
     }
+    if structure is not None:
+        out["structure"] = window_max(structure, idx)
+        out["structure_med"] = local_median(structure, idx, fps)
+    return out
 
 
 def event_hits(tier: int, m: dict[str, float]) -> bool:
     if tier >= 4:
-        return hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"])
+        return hit_t4(
+            m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+        )
     if tier == 3:
-        return hit_t3(m["mad"], m["layout"], m["mad_med"], m["layout_med"])
+        return hit_t3(
+            m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+        )
     if tier == 2:
         return hit_t2(m["mad"], m["mad_med"])
     return True
 
 
+def lyric_readable(frame: Any) -> bool:
+    import numpy as np
+
+    edge = _edge_map(frame)
+    mask = edge >= max(18.0, float(np.median(edge)) + 12.0)
+    if int(mask.sum()) < LYRIC_MIN_H * 2:
+        return False
+    rows = np.where(mask.any(axis=1))[0]
+    cols = np.where(mask.any(axis=0))[0]
+    if len(rows) == 0 or len(cols) == 0:
+        return False
+    h = int(rows[-1] - rows[0] + 1)
+    w = int(cols[-1] - cols[0] + 1)
+    if h < LYRIC_MIN_H or w < LYRIC_MIN_W:
+        return False
+    patch = frame[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+    contrast = float(patch.max() - patch.min())
+    return contrast >= LYRIC_MIN_CONTRAST
+
+
+def syllable_times(amap: dict[str, Any]) -> list[tuple[float, str]]:
+    out: list[tuple[float, str]] = []
+    for line in amap.get("lyrics") or []:
+        words = line.get("words") or []
+        timed = [w for w in words if isinstance(w, dict) and w.get("start") is not None]
+        if not timed and line.get("start") is not None:
+            timed = [{"start": line.get("start"), "text": line.get("text") or ""}]
+        for word in timed:
+            out.append((float(word["start"]), str(word.get("text") or line.get("text") or "")))
+    for event in amap.get("events") or []:
+        if event.get("lyric") or str(event.get("type") or "") == "lyric":
+            out.append((float(event["t"]), str(event.get("lyric") or "")))
+    # unique by rounded time
+    seen = set()
+    uniq = []
+    for t, text in sorted(out, key=lambda x: x[0]):
+        key = round(t, 3)
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append((t, text))
+    return uniq
+
+
+def beat_len(amap: dict[str, Any], t: float) -> float:
+    beats = [float(x) for x in (amap.get("beats") or [])]
+    if len(beats) < 2:
+        return 0.5
+    k = 0
+    for i, b in enumerate(beats):
+        if b <= t:
+            k = i
+        else:
+            break
+    k = min(max(k, 0), len(beats) - 2)
+    return max(1e-3, beats[k + 1] - beats[k])
+
+
+def ramp_ok(values: list[float]) -> bool:
+    if len(values) < 4:
+        return False
+    steps = 0
+    for a, b in zip(values, values[1:]):
+        if b > a * 1.04 or b - a >= 0.02:
+            steps += 1
+    return steps >= 3 and values[-1] > values[0]
+
+
 def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
-    mad, layout, hist = features(frames)
+    import numpy as np
+
+    mad, layout, hist, structure = features(frames)
     misses: list[dict[str, Any]] = []
     events = list(amap.get("events") or [])
     required = [e for e in events if int(e.get("tier") or 0) >= 3]
     for event in required:
-        m = measure_at(mad, layout, hist, float(event["t"]), fps)
+        m = measure_at(mad, layout, hist, float(event["t"]), fps, structure)
         if not event_hits(int(event["tier"]), m):
             misses.append(
                 {
@@ -153,6 +313,7 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
                     "mad": round(m["mad"], 3),
                     "layout": round(m["layout"], 3),
                     "hist": round(m["hist"], 3),
+                    "structure": round(m["structure"], 3),
                     "mad_med": round(m["mad_med"], 3),
                     "layout_med": round(m["layout_med"], 3),
                 }
@@ -161,8 +322,15 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
         hits = [float(t) for t in (fill.get("hits") or [])]
         hit_ok = []
         for t in hits:
-            m = measure_at(mad, layout, hist, t, fps)
-            hit_ok.append(hit_t3(m["mad"], m["layout"], m["mad_med"], m["layout_med"]) or hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"]))
+            m = measure_at(mad, layout, hist, t, fps, structure)
+            hit_ok.append(
+                hit_t3(
+                    m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+                )
+                or hit_t4(
+                    m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+                )
+            )
         if hits:
             ratio = sum(1 for x in hit_ok if x) / len(hit_ok)
             consec_miss = any((not hit_ok[i]) and (not hit_ok[i + 1]) for i in range(len(hit_ok) - 1))
@@ -170,39 +338,48 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
                 misses.append({"t": hits[0], "type": "fill_coverage", "tier": 3, "ratio": round(ratio, 3)})
         rel = fill.get("release_s")
         if rel is not None:
-            m = measure_at(mad, layout, hist, float(rel), fps)
-            if not (hit_t3(m["mad"], m["layout"], m["mad_med"], m["layout_med"]) or hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"])):
+            m = measure_at(mad, layout, hist, float(rel), fps, structure)
+            if not (
+                hit_t3(
+                    m["mad"], m["layout"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"], m["hist"]
+                )
+                or hit_t4(
+                    m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]
+                )
+            ):
                 misses.append({"t": rel, "type": "fill_release", "tier": 3, "mad": round(m["mad"], 3), "layout": round(m["layout"], 3)})
+    anticipation = [
+        float(e["t"])
+        for e in events
+        if e.get("anticipation") or str(e.get("type") or "") == "anticipation"
+    ]
     for drop in amap.get("drop_downbeats") or []:
         t = float(drop["t"] if isinstance(drop, dict) else drop)
-        m = measure_at(mad, layout, hist, t, fps)
-        if not hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"]):
+        m = measure_at(mad, layout, hist, t, fps, structure)
+        if not hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]):
             misses.append({"t": t, "type": "drop", "tier": 4, "mad": round(m["mad"], 3), "layout": round(m["layout"], 3)})
-        pre = int(round((t - 1.0) * fps))
+        window = max(1.0, beat_len(amap, t))
+        pre = int(round((t - window) * fps))
         drop_f = int(round(t * fps))
         for f in range(max(1, pre), max(1, drop_f - 1)):
-            mm = {
-                "mad": float(mad[f]),
-                "layout": float(layout[f]),
-                "hist": float(hist[f]),
-                "mad_med": local_median(mad, f, fps),
-                "layout_med": local_median(layout, f, fps),
-            }
-            if hit_t4(mm["mad"], mm["layout"], mm["hist"], mm["mad_med"], mm["layout_med"]):
-                misses.append({"t": round(f / fps, 3), "type": "early_drop_t4", "tier": 4})
+            mm = measure_at(mad, layout, hist, f / fps, fps, structure)
+            if hit_t4(mm["mad"], mm["layout"], mm["hist"], mm["mad_med"], mm["layout_med"], mm["structure"], mm["structure_med"]):
+                tt = f / fps
+                if any(abs(tt - a) <= 2.0 / fps for a in anticipation):
+                    continue
+                misses.append({"t": round(tt, 3), "type": "early_drop_t4", "tier": 4})
                 break
     gap_spans = []
     for gap in list(amap.get("gaps") or []) + list(amap.get("audio_gaps") or []):
         gap_spans.append((float(gap["start_s"]), float(gap["end_s"])))
         if gap.get("next_hit_s") is not None:
-            m = measure_at(mad, layout, hist, float(gap["next_hit_s"]), fps)
-            if not hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"]):
+            m = measure_at(mad, layout, hist, float(gap["next_hit_s"]), fps, structure)
+            if not hit_t4(m["mad"], m["layout"], m["hist"], m["mad_med"], m["layout_med"], m["structure"], m["structure_med"]):
                 misses.append({"t": gap["next_hit_s"], "type": "gap_shot", "tier": 4})
         i0 = max(1, int(round(float(gap["start_s"]) * fps)))
         i1 = min(len(mad), int(round(float(gap["end_s"]) * fps)))
         if i1 > i0 and float(max(mad[i] for i in range(i0, i1))) > 8.0:
             misses.append({"t": gap["start_s"], "type": "gap_motion", "tier": 0})
-    # freeze outside gaps
     run = 0
     freeze_limit = max(1, int(round(FREEZE_S * fps)))
     for i in range(1, len(mad)):
@@ -218,25 +395,33 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
     for buildup in amap.get("buildups") or []:
         start = float(buildup["start"])
         end = float(buildup["end"])
-        mid = 0.5 * (start + end)
-        def rate(a: float, b: float) -> float:
+        n_win = 4
+        cuts: list[float] = []
+        motion: list[float] = []
+        bright: list[float] = []
+        contrast: list[float] = []
+        for w in range(n_win):
+            a = start + (end - start) * w / n_win
+            b = start + (end - start) * (w + 1) / n_win
             i0 = max(1, int(round(a * fps)))
             i1 = min(len(mad), max(i0 + 1, int(round(b * fps))))
-            sl = [float(layout[i]) for i in range(i0, i1)]
-            return sum(sl) / len(sl) if sl else 0.0
-        if rate(mid, end) <= rate(start, mid):
+            sl_l = [float(layout[i]) for i in range(i0, i1)]
+            sl_m = [float(mad[i]) for i in range(i0, i1)]
+            sl_f = frames[i0:i1]
+            cuts.append(sum(1 for v in sl_l if v >= 0.18) / max(len(sl_l), 1))
+            motion.append(sum(sl_m) / max(len(sl_m), 1))
+            if len(sl_f):
+                bright.append(float(np.mean(sl_f)))
+                contrast.append(float(np.std(sl_f)))
+            else:
+                bright.append(0.0)
+                contrast.append(0.0)
+        if not (ramp_ok(cuts) or ramp_ok(motion) or ramp_ok(bright) or ramp_ok(contrast)):
             misses.append({"t": start, "type": "buildup_ramp", "tier": 2})
-    # early/late T4: nearest visual T4 within +-1 frame; flag 2-8 frames early
     visual_t4 = []
     for i in range(1, len(mad)):
-        mm = {
-            "mad": float(mad[i]),
-            "layout": float(layout[i]),
-            "hist": float(hist[i]),
-            "mad_med": local_median(mad, i, fps),
-            "layout_med": local_median(layout, i, fps),
-        }
-        if hit_t4(mm["mad"], mm["layout"], mm["hist"], mm["mad_med"], mm["layout_med"]):
+        mm = measure_at(mad, layout, hist, i / fps, fps, structure)
+        if hit_t4(mm["mad"], mm["layout"], mm["hist"], mm["mad_med"], mm["layout_med"], mm["structure"], mm["structure_med"]):
             visual_t4.append(i)
     for event in events:
         if int(event.get("tier") or 0) < 4:
@@ -250,6 +435,30 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
             misses.append({"t": event["t"], "type": "early_t4", "tier": 4, "delta_frames": delta})
         elif abs(delta) > 1 and not any(abs(v - f) <= 1 for v in visual_t4):
             misses.append({"t": event["t"], "type": "late_or_missing_t4", "tier": 4, "delta_frames": delta})
+    syllables = syllable_times(amap)
+    tied: list[tuple[float, str]] = []
+    for event in events:
+        et = float(event["t"])
+        lyric = str(event.get("lyric") or "")
+        if str(event.get("type") or "") == "lyric" or lyric:
+            tied.append((et, lyric))
+            continue
+        for st, text in syllables:
+            if abs(st - et) <= 2.0 / fps:
+                tied.append((et, text))
+                break
+    if not tied:
+        tied = syllables
+    for t, _text in tied:
+        f = int(round(t * fps))
+        ok = False
+        for df in range(-2, 3):
+            idx = f + df
+            if 0 <= idx < len(frames) and lyric_readable(frames[idx]):
+                ok = True
+                break
+        if not ok:
+            misses.append({"t": round(t, 3), "type": "lyric_unreadable", "tier": 2})
     return {
         "ok": not misses,
         "misses": misses,
@@ -257,6 +466,7 @@ def qa_map(frames: Any, amap: dict[str, Any], fps: float) -> dict[str, Any]:
         "n_required": len(required),
         "median_mad": round(median([float(x) for x in mad[1:]]), 3),
         "median_layout": round(median([float(x) for x in layout[1:]]), 3),
+        "median_structure": round(median([float(x) for x in structure[1:]]), 3),
     }
 
 
@@ -265,19 +475,58 @@ def self_test() -> None:
 
     n = 60
     frames = np.full((n, H, W), 40, dtype=np.float32)
-    # tiny pulse at frame 10 should not count as T4
     frames[10] = 42
-    # hard cut at frame 30
     frames[30:] = 200
-    mad, layout, hist = features(frames)
-    m_cut = measure_at(mad, layout, hist, 30 / 30.0, 30.0)
-    m_pulse = measure_at(mad, layout, hist, 10 / 30.0, 30.0)
-    if not hit_t4(m_cut["mad"], m_cut["layout"], m_cut["hist"], m_cut["mad_med"], m_cut["layout_med"]):
+    mad, layout, hist, structure = features(frames)
+    m_cut = measure_at(mad, layout, hist, 30 / 30.0, 30.0, structure)
+    m_pulse = measure_at(mad, layout, hist, 10 / 30.0, 30.0, structure)
+    if not hit_t4(
+        m_cut["mad"], m_cut["layout"], m_cut["hist"], m_cut["mad_med"], m_cut["layout_med"], m_cut["structure"], m_cut["structure_med"]
+    ):
         die("self-test: hard cut was not a T4 hit")
-    if hit_t4(m_pulse["mad"], m_pulse["layout"], m_pulse["hist"], m_pulse["mad_med"], m_pulse["layout_med"]):
+    if hit_t4(
+        m_pulse["mad"],
+        m_pulse["layout"],
+        m_pulse["hist"],
+        m_pulse["mad_med"],
+        m_pulse["layout_med"],
+        m_pulse["structure"],
+        m_pulse["structure_med"],
+    ):
         die("self-test: pulse counted as T4")
-    if hit_t3(m_pulse["mad"], m_pulse["layout"], m_pulse["mad_med"], m_pulse["layout_med"]) and m_pulse["layout"] < 0.25:
+    if hit_t3(
+        m_pulse["mad"],
+        m_pulse["layout"],
+        m_pulse["mad_med"],
+        m_pulse["layout_med"],
+        m_pulse["structure"],
+        m_pulse["structure_med"],
+        m_pulse["hist"],
+    ) and m_pulse["layout"] < 0.25:
         die("self-test: pulse counted as T3 without layout change")
+    slide = np.full((n, H, W), 25, dtype=np.float32)
+    slide[:, 15:75, 20:90] = 80
+    slide[10:, 15:75, 20:90] = 160
+    mad_s, layout_s, hist_s, structure_s = features(slide)
+    m_slide = measure_at(mad_s, layout_s, hist_s, 10 / 30.0, 30.0, structure_s)
+    if hit_t3(
+        m_slide["mad"],
+        m_slide["layout"],
+        m_slide["mad_med"],
+        m_slide["layout_med"],
+        m_slide["structure"],
+        m_slide["structure_med"],
+        m_slide["hist"],
+    ) or hit_t4(
+        m_slide["mad"],
+        m_slide["layout"],
+        m_slide["hist"],
+        m_slide["mad_med"],
+        m_slide["layout_med"],
+        m_slide["structure"],
+        m_slide["structure_med"],
+    ):
+        die("self-test: panel slide counted as T3/T4")
     print("self-test: ok")
 
 
