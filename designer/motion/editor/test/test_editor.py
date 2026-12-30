@@ -52,6 +52,9 @@ def main() -> None:
         proc = run([sys.executable, MAKE, "--out", tmp])
         if proc.returncode != 0:
             fail(proc.stderr or proc.stdout)
+        board = json.load(open(os.path.join(tmp, "storyboard.json"), encoding="utf-8"))
+        if len(board.get("shots") or []) < 50:
+            fail("fixture needs about 50 shots for the scene list")
         auto_map = os.path.join(tmp, "audio-map.json")
         auto_board = os.path.join(tmp, "storyboard.json")
         before_map = open(auto_map, encoding="utf-8").read()

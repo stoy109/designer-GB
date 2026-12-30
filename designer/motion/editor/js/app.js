@@ -77,6 +77,11 @@
     drag: null,
     lastTick: -1,
     rawJson: false,
+    shotQuery: "",
+    shotSort: "start",
+    shotDir: 1,
+    shotFlags: {},
+    shotSplit: 220,
   };
   const LABEL_W = 78;
 
@@ -455,6 +460,7 @@
     });
     draw();
     renderInspector();
+    renderShotList();
     setStatus("Loaded " + ((state.view && state.view.events.length) || 0) + " events");
     state.dirty = false;
     $("dirty").textContent = "";
@@ -1505,8 +1511,180 @@
     $("tab-scene").classList.toggle("is-on", tab === "scene");
     $("tab-music").setAttribute("aria-pressed", tab === "music" ? "true" : "false");
     $("tab-scene").setAttribute("aria-pressed", tab === "scene" ? "true" : "false");
+    $("timeline").classList.toggle("is-scene", tab === "scene");
+    $("shot-panel").hidden = tab !== "scene";
+    if (tab === "scene") $("shot-panel").style.height = state.shotSplit + "px";
     draw();
     renderInspector();
+    renderShotList();
+  }
+
+  function shotRows() {
+    const shots = ((state.view && state.view.shots) || []).slice().sort((a, b) => a.start - b.start);
+    const events = (state.view && state.view.events) || [];
+    const notes = state.edits.scene_notes || [];
+    const edited = new Set((state.edits.storyboard_ops || []).map((op) => op.id));
+    const spans = window.ShotList.burstSpans(state.amap);
+    return shots.map((shot, i) => {
+      const start = Number(shot.start || 0);
+      const end = Number(shot.end || start);
+      const dur = Math.max(0, end - start);
+      const beat = window.ShotList.beatLen(state.amap, start);
+      const mid = 0.5 * (start + end);
+      const burst = window.ShotList.inBurst(mid, spans) || window.ShotList.inBurst(start, spans) || window.ShotList.inBurst(end, spans);
+      const triggers = (shot.trigger_event_ids || []).map((id) => {
+        const ev = events.find((e) => e.id === id);
+        return ev ? id + " " + (ev.type || "") : id;
+      });
+      const linked = triggers.length > 0 || events.some((e) => e.t >= start - 1e-3 && e.t <= end + 1e-3);
+      const prev = shots[i - 1];
+      const next = shots[i + 1];
+      const overlap = (prev && start < Number(prev.end || prev.start) - 1e-3) || (next && end > Number(next.start) + 1e-3);
+      const gap = (prev && start > Number(prev.end || prev.start) + 0.02) || (!prev && start > 0.02);
+      const note = notes.some((n) => n.shot_id === shot.id) || !!(shot.note || shot.builder_note);
+      const flags = [];
+      if (!burst && dur + 1e-6 < beat) flags.push("short");
+      if (!linked) flags.push("unlinked");
+      if (overlap) flags.push("overlap");
+      if (gap) flags.push("gap");
+      if (note) flags.push("note");
+      if (edited.has(shot.id)) flags.push("edit");
+      return {
+        shot: shot,
+        id: shot.id,
+        start: start,
+        end: end,
+        range: fmt(start) + "-" + fmt(end),
+        dur: dur,
+        durText: dur.toFixed(2) + "s / " + (dur / beat).toFixed(2) + "b",
+        intent: shot.intent || "",
+        lyric: shot.lyric || "",
+        layout: shot.layout || "",
+        camera: window.ShotList.camText(shot.camera),
+        effects: window.ShotList.listText(shot.effects),
+        transition: window.ShotList.transText(shot.transition),
+        triggers: triggers.join(", "),
+        flags: flags,
+        noteKind: notes.some((n) => n.shot_id === shot.id) ? "user" : shot.builder_note ? "builder" : "",
+      };
+    });
+  }
+
+  function filteredShotRows() {
+    const q = (state.shotQuery || "").toLowerCase();
+    const need = Object.keys(state.shotFlags).filter((k) => state.shotFlags[k]);
+    let rows = shotRows().filter((row) => {
+      if (q) {
+        const blob = [row.id, row.intent, row.lyric, row.layout, row.camera, row.effects, row.triggers, row.flags.join(" ")].join(" ").toLowerCase();
+        if (blob.indexOf(q) < 0) return false;
+      }
+      return need.every((flag) => row.flags.indexOf(flag) >= 0);
+    });
+    const key = state.shotSort;
+    rows.sort((a, b) => {
+      const av = key === "dur" ? a.dur : key === "start" || key === "range" ? a.start : String(a[key] || "");
+      const bv = key === "dur" ? b.dur : key === "start" || key === "range" ? b.start : String(b[key] || "");
+      if (av < bv) return -1 * state.shotDir;
+      if (av > bv) return 1 * state.shotDir;
+      return 0;
+    });
+    return rows;
+  }
+
+  function selectShot(id, center) {
+    const item = state.view && state.view.shots.find((s) => s.id === id);
+    if (!item) return;
+    state.selected = { kind: "shot", id: id, item: item };
+    if (center) {
+      const mid = 0.5 * (Number(item.start) + Number(item.end || item.start));
+      const viewW = Math.max(0.2, ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec);
+      state.scrollSec = Math.max(0, mid - viewW / 2);
+      seek(Number(item.start));
+    }
+    renderInspector();
+    draw();
+    renderShotList();
+  }
+
+  function renderShotList() {
+    const panel = $("shot-panel");
+    if (!panel || state.tab !== "scene" || !state.view) return;
+    const head = $("shot-head");
+    if (!head.dataset.ready) {
+      head.innerHTML = "";
+      window.ShotList.COLS.forEach(([key, label]) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = label;
+        btn.addEventListener("click", () => {
+          if (state.shotSort === key) state.shotDir *= -1;
+          else {
+            state.shotSort = key;
+            state.shotDir = 1;
+          }
+          renderShotList();
+        });
+        head.appendChild(btn);
+      });
+      head.dataset.ready = "1";
+    }
+    const chips = $("shot-chips");
+    if (!chips.dataset.ready) {
+      [["short", "Too short"], ["unlinked", "No event"], ["overlap", "Overlap"], ["gap", "Gap"], ["note", "Has note"], ["edit", "Edited"]].forEach(([key, label]) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip";
+        btn.textContent = label;
+        btn.dataset.flag = key;
+        btn.addEventListener("click", () => {
+          state.shotFlags[key] = !state.shotFlags[key];
+          btn.classList.toggle("is-on", !!state.shotFlags[key]);
+          renderShotList();
+        });
+        chips.appendChild(btn);
+      });
+      chips.dataset.ready = "1";
+    }
+    const rows = filteredShotRows();
+    $("shot-count").textContent = rows.length + " / " + ((state.view.shots || []).length);
+    const scroll = $("shot-scroll");
+    const virt = $("shot-virt");
+    const top = scroll.scrollTop;
+    const viewH = scroll.clientHeight;
+    const start = Math.max(0, Math.floor(top / ROW_SAFE()) - 4);
+    const end = Math.min(rows.length, Math.ceil((top + viewH) / ROW_SAFE()) + 4);
+    virt.style.height = rows.length * ROW_SAFE() + "px";
+    virt.innerHTML = "";
+    for (let i = start; i < end; i++) {
+      const row = rows[i];
+      const el = document.createElement("div");
+      el.className = "shot-row" + (state.selected && state.selected.id === row.id ? " is-on" : "");
+      el.style.position = "absolute";
+      el.style.top = i * ROW_SAFE() + "px";
+      el.style.left = "0";
+      el.style.right = "0";
+      el.dataset.id = row.id;
+      const cells = [row.id, row.range, row.durText, row.intent, row.lyric, row.layout, row.camera, row.effects, row.transition, row.triggers];
+      cells.forEach((text) => {
+        const span = document.createElement("span");
+        span.textContent = text;
+        el.appendChild(span);
+      });
+      const flags = document.createElement("span");
+      row.flags.forEach((flag) => {
+        const b = document.createElement("span");
+        b.className = "badge " + flag;
+        b.textContent = flag === "note" ? row.noteKind || "note" : flag;
+        flags.appendChild(b);
+      });
+      el.appendChild(flags);
+      el.addEventListener("click", () => selectShot(row.id, true));
+      virt.appendChild(el);
+    }
+  }
+
+  function ROW_SAFE() {
+    return window.ShotList.ROW_H;
   }
 
   function bind() {
@@ -1544,6 +1722,26 @@
     $("btn-add-bookmark").addEventListener("click", addBookmark);
     $("btn-add-note").addEventListener("click", addNote);
     $("btn-add-shot").addEventListener("click", addShot);
+    $("shot-filter").addEventListener("input", () => {
+      state.shotQuery = $("shot-filter").value;
+      renderShotList();
+    });
+    $("shot-scroll").addEventListener("scroll", () => renderShotList());
+    $("shot-resizer").addEventListener("mousedown", (e) => {
+      const startY = e.clientY;
+      const startH = state.shotSplit;
+      function move(ev) {
+        state.shotSplit = Math.max(120, Math.min(520, startH + (startY - ev.clientY)));
+        $("shot-panel").style.height = state.shotSplit + "px";
+        draw();
+      }
+      function up() {
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+      }
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
     $("zoom").addEventListener("input", () => {
       state.pxPerSec = Number($("zoom").value);
       draw();
@@ -1594,6 +1792,7 @@
       seek(hit.item.t != null ? hit.item.t : hit.item.start);
       renderInspector();
       draw();
+      renderShotList();
     });
     window.addEventListener("mousemove", (e) => {
       if (!state.drag) return;
@@ -1670,7 +1869,22 @@
       } else if (e.key === "1" && !e.shiftKey && !e.ctrlKey) setTab("music");
       else if (e.key === "2" && !e.shiftKey && !e.ctrlKey) setTab("scene");
       else if (e.key === "?" || (e.shiftKey && e.key === "/")) $("help").showModal();
-      else if (e.key === "ArrowLeft") seek(state.time - (e.shiftKey ? 1 : 0.1));
+      else if (state.tab === "scene" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        const rows = filteredShotRows();
+        if (!rows.length) return;
+        let idx = rows.findIndex((r) => state.selected && r.id === state.selected.id);
+        if (idx < 0) idx = 0;
+        else idx = Math.max(0, Math.min(rows.length - 1, idx + (e.key === "ArrowDown" ? 1 : -1)));
+        selectShot(rows[idx].id, true);
+        const scroll = $("shot-scroll");
+        const top = idx * ROW_SAFE();
+        if (top < scroll.scrollTop) scroll.scrollTop = top;
+        if (top + ROW_SAFE() > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + ROW_SAFE() - scroll.clientHeight;
+      } else if (state.tab === "scene" && e.key === "Enter" && state.selected && state.selected.kind === "shot") {
+        const field = $("inspect-form").querySelector("input, textarea, select");
+        if (field) field.focus();
+      } else if (e.key === "ArrowLeft") seek(state.time - (e.shiftKey ? 1 : 0.1));
       else if (e.key === "ArrowRight") seek(state.time + (e.shiftKey ? 1 : 0.1));
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b" && e.shiftKey) {
         const near = (state.edits.bookmarks || []).find((b) => Math.abs(b.t - state.time) < 2);

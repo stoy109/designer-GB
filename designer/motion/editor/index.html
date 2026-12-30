@@ -89,6 +89,19 @@
         <canvas id="lanes" data-testid="lanes"></canvas>
         <div id="spec-hover" class="spec-hover" hidden></div>
       </div>
+      <div id="shot-panel" class="shot-panel" hidden>
+        <div id="shot-resizer" class="shot-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize shot list" tabindex="0"></div>
+        <div class="shot-toolbar">
+          <strong>Shot list</strong>
+          <input id="shot-filter" type="search" placeholder="Filter shots" aria-label="Filter shots">
+          <div id="shot-chips" class="chip-row"></div>
+          <span id="shot-count" class="muted"></span>
+        </div>
+        <div id="shot-scroll" class="shot-scroll" tabindex="0" data-testid="shot-list">
+          <div id="shot-head" class="shot-head"></div>
+          <div id="shot-virt" class="shot-virt"></div>
+        </div>
+      </div>
       <div class="overview-row">
         <canvas id="overview" data-testid="overview" height="56" aria-label="Timeline overview"></canvas>
         <label class="inline zoom-inline">Zoom
@@ -132,6 +145,7 @@
       <li>Delete remove, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save</li>
       <li>1 Music tab, 2 Scene tab</li>
       <li>Click spectrum to add a snapped event</li>
+      <li>Scene shot list: Up/Down move selection, Enter focus inspector</li>
     </ul>
     <button type="button" id="help-close">Close</button>
   </dialog>
@@ -140,6 +154,7 @@
   <script src="js/inferno.js"></script>
   <script src="js/fft.js"></script>
   <script src="js/spectrogram.js"></script>
+  <script src="js/shotlist.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

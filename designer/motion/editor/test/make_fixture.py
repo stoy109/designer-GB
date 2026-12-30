@@ -63,16 +63,16 @@ def build(out_dir: str) -> None:
     os.makedirs(out_dir, exist_ok=True)
     stems = os.path.join(out_dir, "stems")
     os.makedirs(stems, exist_ok=True)
-    write_wav(os.path.join(out_dir, "master.wav"), kind="master")
-    write_wav(os.path.join(stems, "drums.wav"), kind="drums")
-    write_wav(os.path.join(stems, "vocals.wav"), duration=8.0, kind="vocals")
-    beats = [round(i * 0.5, 3) for i in range(16)]
-    downs = [0.0, 2.0, 4.0, 6.0]
+    write_wav(os.path.join(out_dir, "master.wav"), duration=40.0, kind="master")
+    write_wav(os.path.join(stems, "drums.wav"), duration=40.0, kind="drums")
+    write_wav(os.path.join(stems, "vocals.wav"), duration=40.0, kind="vocals")
+    beats = [round(i * 0.5, 3) for i in range(80)]
+    downs = [round(i * 2.0, 3) for i in range(20)]
     amap = {
         "schema_version": 2,
         "source": "editor-fixture",
         "bpm": 120,
-        "duration": 8.0,
+        "duration": 40.0,
         "beats": beats,
         "downbeats": downs,
         "sections": [
@@ -160,7 +160,7 @@ def build(out_dir: str) -> None:
                 "id": "shot-03",
                 "start": 6.0,
                 "end": 8.0,
-                "trigger_event_ids": [],
+                "trigger_event_ids": ["ev:drop:6.000:1"],
                 "intent": "Land the drop",
                 "lyric": "",
                 "layout": "full bleed",
@@ -172,6 +172,40 @@ def build(out_dir: str) -> None:
             },
         ],
     }
+    shots = board["shots"]
+    t = 8.0
+    n = 4
+    while n <= 50:
+        short = n in {8, 19, 33}
+        gap = n == 12
+        overlap = n == 21
+        if gap:
+            t += 0.4
+        start = t - (0.15 if overlap else 0.0)
+        dur = 0.22 if short else 0.55
+        end = min(40.0, start + dur)
+        shots.append(
+            {
+                "id": f"shot-{n:02d}",
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "trigger_event_ids": [] if n % 7 == 0 else ["ev:kick:0.000:2"],
+                "intent": "Short hit" if short else f"Continue the ride {n}",
+                "lyric": "Hold the line" if n % 5 == 0 else "",
+                "layout": "wide hold" if n % 2 == 0 else "left split",
+                "camera": {"move": "drift" if n % 2 == 0 else "push", "easing": "linear", "framing": "medium"},
+                "effects": ["grain"] if n % 4 == 0 else [],
+                "transition": {"in": "cut", "out": "cut"},
+                "assets": [],
+                "text": "",
+                "builder_note": "tighten this cut" if n == 15 else "",
+            }
+        )
+        t = end
+        n += 1
+        if t >= 39.6:
+            break
+    board["shots"] = shots
     write_json(os.path.join(out_dir, "audio-map.json"), amap)
     write_json(os.path.join(out_dir, "storyboard.json"), board)
     write_json(

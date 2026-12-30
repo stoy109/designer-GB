@@ -51,7 +51,9 @@
       "id": "shot-03",
       "start": 6.0,
       "end": 8.0,
-      "trigger_event_ids": [],
+      "trigger_event_ids": [
+        "ev:drop:6.000:1"
+      ],
       "intent": "Land the drop",
       "lyric": "",
       "layout": "full bleed",
@@ -69,6 +71,1144 @@
       },
       "assets": [],
       "text": ""
+    },
+    {
+      "id": "shot-04",
+      "start": 8.0,
+      "end": 8.55,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 4",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-05",
+      "start": 8.55,
+      "end": 9.1,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 5",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-06",
+      "start": 9.1,
+      "end": 9.65,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 6",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-07",
+      "start": 9.65,
+      "end": 10.2,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 7",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-08",
+      "start": 10.2,
+      "end": 10.42,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Short hit",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-09",
+      "start": 10.42,
+      "end": 10.97,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 9",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-10",
+      "start": 10.97,
+      "end": 11.52,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 10",
+      "lyric": "Hold the line",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-11",
+      "start": 11.52,
+      "end": 12.07,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 11",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-12",
+      "start": 12.47,
+      "end": 13.02,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 12",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-13",
+      "start": 13.02,
+      "end": 13.57,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 13",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-14",
+      "start": 13.57,
+      "end": 14.12,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 14",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-15",
+      "start": 14.12,
+      "end": 14.67,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 15",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": "tighten this cut"
+    },
+    {
+      "id": "shot-16",
+      "start": 14.67,
+      "end": 15.22,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 16",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-17",
+      "start": 15.22,
+      "end": 15.77,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 17",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-18",
+      "start": 15.77,
+      "end": 16.32,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 18",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-19",
+      "start": 16.32,
+      "end": 16.54,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Short hit",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-20",
+      "start": 16.54,
+      "end": 17.09,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 20",
+      "lyric": "Hold the line",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-21",
+      "start": 16.94,
+      "end": 17.49,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 21",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-22",
+      "start": 17.49,
+      "end": 18.04,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 22",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-23",
+      "start": 18.04,
+      "end": 18.59,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 23",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-24",
+      "start": 18.59,
+      "end": 19.14,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 24",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-25",
+      "start": 19.14,
+      "end": 19.69,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 25",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-26",
+      "start": 19.69,
+      "end": 20.24,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 26",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-27",
+      "start": 20.24,
+      "end": 20.79,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 27",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-28",
+      "start": 20.79,
+      "end": 21.34,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 28",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-29",
+      "start": 21.34,
+      "end": 21.89,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 29",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-30",
+      "start": 21.89,
+      "end": 22.44,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 30",
+      "lyric": "Hold the line",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-31",
+      "start": 22.44,
+      "end": 22.99,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 31",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-32",
+      "start": 22.99,
+      "end": 23.54,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 32",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-33",
+      "start": 23.54,
+      "end": 23.76,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Short hit",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-34",
+      "start": 23.76,
+      "end": 24.31,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 34",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-35",
+      "start": 24.31,
+      "end": 24.86,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 35",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-36",
+      "start": 24.86,
+      "end": 25.41,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 36",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-37",
+      "start": 25.41,
+      "end": 25.96,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 37",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-38",
+      "start": 25.96,
+      "end": 26.51,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 38",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-39",
+      "start": 26.51,
+      "end": 27.06,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 39",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-40",
+      "start": 27.06,
+      "end": 27.61,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 40",
+      "lyric": "Hold the line",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-41",
+      "start": 27.61,
+      "end": 28.16,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 41",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-42",
+      "start": 28.16,
+      "end": 28.71,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 42",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-43",
+      "start": 28.71,
+      "end": 29.26,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 43",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-44",
+      "start": 29.26,
+      "end": 29.81,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 44",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-45",
+      "start": 29.81,
+      "end": 30.36,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 45",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-46",
+      "start": 30.36,
+      "end": 30.91,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 46",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-47",
+      "start": 30.91,
+      "end": 31.46,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 47",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-48",
+      "start": 31.46,
+      "end": 32.01,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 48",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [
+        "grain"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-49",
+      "start": 32.01,
+      "end": 32.56,
+      "trigger_event_ids": [],
+      "intent": "Continue the ride 49",
+      "lyric": "",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
+    },
+    {
+      "id": "shot-50",
+      "start": 32.56,
+      "end": 33.11,
+      "trigger_event_ids": [
+        "ev:kick:0.000:2"
+      ],
+      "intent": "Continue the ride 50",
+      "lyric": "Hold the line",
+      "layout": "wide hold",
+      "camera": {
+        "move": "drift",
+        "easing": "linear",
+        "framing": "medium"
+      },
+      "effects": [],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "",
+      "builder_note": ""
     }
   ]
 }
