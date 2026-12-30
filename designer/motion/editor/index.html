@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141210">
+  <title>Chart and storyboard editor</title>
+  <link rel="stylesheet" href="css/editor.css">
+</head>
+<body>
+  <a class="skip" href="#timeline">Skip to timeline</a>
+  <header class="top">
+    <div class="brand">
+      <h1>Chart editor</h1>
+      <p id="project-label" class="muted">No project loaded</p>
+    </div>
+    <nav class="tabs" aria-label="Editor tabs">
+      <button type="button" id="tab-music" class="tab is-on" data-tab="music" aria-pressed="true">Music</button>
+      <button type="button" id="tab-scene" class="tab" data-tab="scene" aria-pressed="false">Scene</button>
+    </nav>
+    <div class="transport" role="group" aria-label="Transport">
+      <button type="button" id="btn-play" data-testid="play">Play</button>
+      <output id="clock" class="clock" data-testid="clock">00:00.000</output>
+      <label class="inline">Rate
+        <select id="rate" data-testid="rate">
+          <option value="0.25">0.25x</option>
+          <option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option>
+        </select>
+      </label>
+      <label class="inline">Snap
+        <select id="snap" data-testid="snap">
+          <option value="1">1/1</option>
+          <option value="2">1/2</option>
+          <option value="4" selected>1/4</option>
+          <option value="8">1/8</option>
+          <option value="3">1/3</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="chk-metro"> Metronome</label>
+      <label class="check"><input type="checkbox" id="chk-hits" checked> Hit ticks</label>
+      <button type="button" id="btn-loop">Loop</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="btn-save" data-testid="save">Save edits</button>
+      <button type="button" id="btn-export" data-testid="export">Export JSON</button>
+      <button type="button" id="btn-prompt" data-testid="prompt">Copy prompt</button>
+    </div>
+  </header>
+
+  <section id="loader" class="loader" aria-label="Load project">
+    <p>Drop a project folder here, or choose files. Auto files stay unchanged; edits go to <code>edits.json</code>.</p>
+    <div class="loader-row">
+      <label class="file-btn">Choose folder
+        <input id="folder-input" type="file" webkitdirectory multiple>
+      </label>
+      <label class="file-btn">Choose files
+        <input id="file-input" type="file" multiple>
+      </label>
+    </div>
+    <p id="load-status" class="muted" aria-live="polite"></p>
+  </section>
+
+  <div class="workspace">
+    <aside class="filters" aria-label="Lane filters">
+      <h2>Lanes</h2>
+      <div id="filter-list" class="filter-list"></div>
+      <h2>Spectrum</h2>
+      <label class="stack-field">Gain <input id="spec-gain" type="range" min="-24" max="36" value="8"></label>
+      <label class="stack-field">Contrast <input id="spec-contrast" type="range" min="50" max="220" value="120"></label>
+      <label class="stack-field">Low cut Hz <input id="spec-fmin" type="range" min="20" max="400" value="30"></label>
+      <label class="stack-field">High cut Hz <input id="spec-fmax" type="range" min="1000" max="12000" value="8000"></label>
+      <h2>Add</h2>
+      <div class="stack">
+        <button type="button" id="btn-add-event">Add event</button>
+        <button type="button" id="btn-add-bookmark">Bookmark</button>
+        <button type="button" id="btn-add-note">Note</button>
+        <button type="button" id="btn-add-shot">Add shot</button>
+      </div>
+      <p class="hint">Space play. Ctrl+B bookmark. 1 Music, 2 Scene. ? shortcuts.</p>
+    </aside>
+
+    <main id="timeline" class="timeline-wrap">
+      <div class="ruler-row">
+        <canvas id="ruler" height="28" aria-hidden="true"></canvas>
+      </div>
+      <div id="lane-scroll" class="lane-scroll">
+        <canvas id="lanes" data-testid="lanes"></canvas>
+        <div id="spec-hover" class="spec-hover" hidden></div>
+      </div>
+      <div id="shot-panel" class="shot-panel" hidden>
+        <div id="shot-resizer" class="shot-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize shot list" tabindex="0"></div>
+        <div class="shot-toolbar">
+          <strong>Shot list</strong>
+          <input id="shot-filter" type="search" placeholder="Filter shots" aria-label="Filter shots">
+          <div id="shot-chips" class="chip-row"></div>
+          <span id="shot-count" class="muted"></span>
+        </div>
+        <div id="shot-scroll" class="shot-scroll" tabindex="0" data-testid="shot-list">
+          <div id="shot-head" class="shot-head"></div>
+          <div id="shot-virt" class="shot-virt"></div>
+        </div>
+      </div>
+      <div class="overview-row">
+        <canvas id="overview" data-testid="overview" height="56" aria-label="Timeline overview"></canvas>
+        <label class="inline zoom-inline">Zoom
+          <input id="zoom" type="range" min="20" max="400" value="90">
+        </label>
+      </div>
+    </main>
+
+    <aside class="inspect" aria-label="Inspector">
+      <div id="preview-wrap" class="preview-wrap" hidden>
+        <video id="preview" playsinline muted></video>
+        <p id="shot-now" class="muted"></p>
+      </div>
+      <h2 id="inspect-title">Inspector</h2>
+      <form id="inspect-form" class="inspect-form"></form>
+      <div id="prompt-box" class="prompt-box" hidden>
+        <label for="prompt-text">Builder prompt</label>
+        <textarea id="prompt-text" data-testid="prompt-text" rows="12" spellcheck="false"></textarea>
+        <button type="button" id="btn-copy-prompt">Copy</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="status">
+    <p id="status" aria-live="polite">Load a project to start.</p>
+    <p id="dirty" class="muted"></p>
+  </footer>
+
+  <dialog id="help">
+    <h2>Shortcuts</h2>
+    <ul>
+      <li>Space play/pause</li>
+      <li>Left/Right seek, Shift faster</li>
+      <li>Ctrl+B bookmark, Ctrl+Shift+B remove nearest</li>
+      <li>Ctrl+Left/Right jump bookmarks</li>
+      <li>Ctrl+Up/Down rate</li>
+      <li>Alt+wheel zoom, wheel scroll</li>
+      <li>Shift+1..5 snap 1/1 1/2 1/4 1/8 1/3</li>
+      <li>J/K nudge selection by snap</li>
+      <li>M note, [ ] prev/next mark</li>
+      <li>Delete remove, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save</li>
+      <li>1 Music tab, 2 Scene tab</li>
+      <li>Click spectrum to add a snapped event</li>
+      <li>Scene shot list: Up/Down move selection, Enter focus inspector</li>
+    </ul>
+    <button type="button" id="help-close">Close</button>
+  </dialog>
+
+  <audio id="audio" preload="auto"></audio>
+  <script src="js/inferno.js"></script>
+  <script src="js/fft.js"></script>
+  <script src="js/spectrogram.js"></script>
+  <script src="js/shotlist.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

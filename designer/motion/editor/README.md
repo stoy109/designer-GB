@@ -1,0 +1,54 @@
+# Chart and storyboard editor
+
+Portable local editor for music events and the shot list. Auto detection stays; this tool layers human fixes on top.
+
+## Copy it elsewhere
+
+Copy the whole `editor/` folder. It does not import files from outside itself. Fonts and licenses travel with it.
+
+```bash
+cp -R editor /path/to/anywhere/editor
+```
+
+## Run with the server
+
+Python 3 stdlib only. No npm, no build step, no network.
+
+```bash
+python3 serve.py /path/to/project --port 5178
+```
+
+If you omit the project folder, the server shows a picker. Open `http://127.0.0.1:5178/`.
+
+The project folder should contain `audio-map.json` and a master audio file (`master.wav` or another audio file). Optional: `stems/`, `storyboard.json`, `cues.json` / `remotion.json`, a preview `.mp4`.
+
+The server reads and writes only inside that project folder. Writes are limited to `edits.json`, `handoff.json`, `handoff-prompt.txt`, and `scene-notes.json`.
+
+## No-server fallback
+
+Open `index.html` in the browser (Firefox / Zen is fine). Drop the project folder or use the folder picker. File System Access API is not used. Save downloads `edits.json`. Export downloads `handoff.json`.
+
+## Merge edits
+
+```bash
+python3 apply_edits.py /path/to/project
+```
+
+This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.json`, and `scene-notes.json`. It never overwrites `audio-map.json` or `storyboard.json`. Human edits win; conflicts are listed in the report.
+
+`apply_edits.py` also accepts `handoff.json`.
+
+## Tabs
+
+- **Music**: waveform, spectrogram (master and stems), beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes. Click the spectrum to add a snapped event.
+- **Scene**: shots on the same timeline, inspector for intent / camera / effects, notes for the builder, optional synced preview.
+
+## Handoff
+
+**Export JSON** writes one `handoff.json` with edits, scene notes, storyboard ops, schema version, project id, audio duration/hash, and timestamps.
+
+**Copy prompt** fills an editable prompt and saves `handoff-prompt.txt`. Paste that into a builder agent.
+
+## Shortcuts
+
+Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. `Alt+wheel` zoom. `Shift+1..5` snap. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene.

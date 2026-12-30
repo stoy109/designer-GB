@@ -29,6 +29,7 @@ designer/
 ├── motion/
 │   ├── guide.md                # cross-medium motion router
 │   ├── references/             # web, slides, video, audio, lyrics, stems-backends
+│   ├── editor/                 # portable chart + storyboard editor (serve.py, apply_edits.py)
 │   └── scripts/                # analyze_audio, osu_charts, align_lyrics, export_cues, qa_sync, optional review helpers
 └── 3d/
     ├── guide.md                # 3D router
@@ -52,7 +53,7 @@ Web work then loads one recipe: `designer/web/references/kinetic.md`, `designer/
 
 Mixed jobs keep the primary surface guide loaded and add a supporting module, for example `web` + `3d` or `web` + `motion`.
 
-`designer/motion/` routes one medium at a time. CLI scripts under `designer/motion/scripts/` write compact `audio-map.json` and cue exports; do not paste full JSON into chat.
+`designer/motion/` routes one medium at a time. CLI scripts under `designer/motion/scripts/` write compact `audio-map.json` and cue exports; do not paste full JSON into chat. The portable editor lives in `designer/motion/editor/`: `python3 designer/motion/editor/serve.py <project_dir>`.
 
 ## Install
 

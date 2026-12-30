@@ -1,0 +1,291 @@
+{
+  "schema_version": 2,
+  "source": "editor-fixture",
+  "bpm": 120,
+  "duration": 40.0,
+  "beats": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0,
+    8.5,
+    9.0,
+    9.5,
+    10.0,
+    10.5,
+    11.0,
+    11.5,
+    12.0,
+    12.5,
+    13.0,
+    13.5,
+    14.0,
+    14.5,
+    15.0,
+    15.5,
+    16.0,
+    16.5,
+    17.0,
+    17.5,
+    18.0,
+    18.5,
+    19.0,
+    19.5,
+    20.0,
+    20.5,
+    21.0,
+    21.5,
+    22.0,
+    22.5,
+    23.0,
+    23.5,
+    24.0,
+    24.5,
+    25.0,
+    25.5,
+    26.0,
+    26.5,
+    27.0,
+    27.5,
+    28.0,
+    28.5,
+    29.0,
+    29.5,
+    30.0,
+    30.5,
+    31.0,
+    31.5,
+    32.0,
+    32.5,
+    33.0,
+    33.5,
+    34.0,
+    34.5,
+    35.0,
+    35.5,
+    36.0,
+    36.5,
+    37.0,
+    37.5,
+    38.0,
+    38.5,
+    39.0,
+    39.5
+  ],
+  "downbeats": [
+    0.0,
+    2.0,
+    4.0,
+    6.0,
+    8.0,
+    10.0,
+    12.0,
+    14.0,
+    16.0,
+    18.0,
+    20.0,
+    22.0,
+    24.0,
+    26.0,
+    28.0,
+    30.0,
+    32.0,
+    34.0,
+    36.0,
+    38.0
+  ],
+  "sections": [
+    {
+      "start": 0.0,
+      "end": 2.0,
+      "label": "intro",
+      "energy": 0.25,
+      "energy_level": "calm"
+    },
+    {
+      "start": 2.0,
+      "end": 6.0,
+      "label": "verse",
+      "energy": 0.55,
+      "energy_level": "mid"
+    },
+    {
+      "start": 6.0,
+      "end": 8.0,
+      "label": "drop",
+      "energy": 0.9,
+      "energy_level": "peak"
+    }
+  ],
+  "drum_hits": [
+    {
+      "t": 0.0,
+      "cls": "kick",
+      "strength": 0.9
+    },
+    {
+      "t": 0.5,
+      "cls": "hat",
+      "strength": 0.4
+    },
+    {
+      "t": 1.0,
+      "cls": "snare",
+      "strength": 0.8
+    },
+    {
+      "t": 2.0,
+      "cls": "kick",
+      "strength": 0.95
+    },
+    {
+      "t": 6.0,
+      "cls": "kick",
+      "strength": 1.0
+    }
+  ],
+  "fills": [
+    {
+      "start": 5.5,
+      "end": 5.95,
+      "hits": [
+        5.5,
+        5.75
+      ],
+      "kind": "burst",
+      "release_s": 6.0,
+      "release_kind": "drop"
+    }
+  ],
+  "gaps": [
+    {
+      "start_s": 1.8,
+      "end_s": 1.95,
+      "next_hit_s": 2.0
+    }
+  ],
+  "untranscribed_vocals": [
+    {
+      "t": 3.25
+    }
+  ],
+  "lyrics": [
+    {
+      "start": 2.1,
+      "end": 3.8,
+      "text": "Hold the line",
+      "words": [
+        {
+          "start": 2.1,
+          "end": 2.6,
+          "text": "Hold"
+        },
+        {
+          "start": 2.6,
+          "end": 3.1,
+          "text": "the"
+        },
+        {
+          "start": 3.1,
+          "end": 3.8,
+          "text": "line"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "t": 2.0,
+      "type": "section",
+      "stem": "mix",
+      "strength": 0.9,
+      "tier": 4
+    },
+    {
+      "t": 6.0,
+      "type": "drop",
+      "stem": "mix",
+      "strength": 1.0,
+      "tier": 4
+    },
+    {
+      "t": 0.0,
+      "type": "kick",
+      "stem": "drums",
+      "strength": 0.9,
+      "tier": 2
+    },
+    {
+      "t": 1.0,
+      "type": "snare",
+      "stem": "drums",
+      "strength": 0.8,
+      "tier": 2
+    },
+    {
+      "t": 0.5,
+      "type": "hat",
+      "stem": "drums",
+      "strength": 0.4,
+      "tier": 1
+    },
+    {
+      "t": 5.5,
+      "type": "fill_hit",
+      "stem": "drums",
+      "strength": 0.85,
+      "tier": 3,
+      "group_id": "fill-0"
+    },
+    {
+      "t": 6.0,
+      "type": "fill_release",
+      "stem": "drums",
+      "strength": 0.95,
+      "tier": 4,
+      "group_id": "fill-0"
+    },
+    {
+      "t": 1.8,
+      "type": "gap",
+      "stem": "mix",
+      "strength": 0.4,
+      "tier": 0
+    },
+    {
+      "t": 3.25,
+      "type": "untranscribed_vocal",
+      "stem": "vocals",
+      "strength": 0.8,
+      "tier": 4
+    },
+    {
+      "t": 2.1,
+      "type": "lyric",
+      "stem": "vocals",
+      "strength": 0.55,
+      "tier": 2,
+      "lyric": "Hold"
+    },
+    {
+      "t": 4.0,
+      "type": "chart_note",
+      "stem": "chart",
+      "strength": 0.6,
+      "tier": 2
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "cues": [
+    {
+      "id": "section-0001",
+      "kind": "section",
+      "seconds": 2.0,
+      "label": "verse"
+    }
+  ]
+}

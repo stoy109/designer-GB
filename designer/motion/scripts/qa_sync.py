@@ -1043,6 +1043,15 @@ def main() -> None:
         die("--audio-map is required")
     with open(args.audio_map, encoding="utf-8") as f:
         amap = json.load(f)
+    editor_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "editor")
+    if editor_dir not in sys.path:
+        sys.path.insert(0, editor_dir)
+    try:
+        import apply_edits  # noqa: E402
+
+        amap = apply_edits.load_map_for_pipeline(args.audio_map)
+    except Exception as exc:
+        print(f"qa_sync: editor merge skipped ({exc})", file=sys.stderr)
     frames = decode_gray(args.video, args.fps)
     manifest_path = find_manifest(args.video, args.text_manifest)
     manifest = load_manifest(manifest_path) if manifest_path and os.path.isfile(manifest_path) else None

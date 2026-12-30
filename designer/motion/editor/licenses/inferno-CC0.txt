@@ -1,0 +1,12 @@
+Inferno colormap lookup table
+
+The 256-entry RGB table in js/inferno.js is sampled from the matplotlib
+"inferno" colormap.
+
+Matplotlib colormaps are released into the public domain under CC0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Matplotlib license: https://matplotlib.org/stable/users/project/license.html
+The colormap data files in matplotlib are CC0 / public domain.
+
+This editor vendors only the sampled RGB values, not matplotlib itself.

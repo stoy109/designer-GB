@@ -63,6 +63,15 @@ def load_map(path: str) -> dict[str, Any]:
         data = json.load(f)
     if not isinstance(data, dict):
         die("audio-map.json must be an object")
+    editor_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "editor")
+    if editor_dir not in sys.path:
+        sys.path.insert(0, editor_dir)
+    try:
+        import apply_edits  # noqa: E402
+
+        data = apply_edits.load_map_for_pipeline(path)
+    except Exception:
+        pass
     return data
 
 
