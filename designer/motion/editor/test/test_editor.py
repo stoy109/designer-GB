@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Cheap editor checks: fixture merge, path escape, save edits.json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EDITOR = os.path.dirname(HERE)
+MAKE = os.path.join(HERE, "make_fixture.py")
+APPLY = os.path.join(EDITOR, "apply_edits.py")
+SERVE = os.path.join(EDITOR, "serve.py")
+
+
+def fail(msg: str) -> None:
+    print(f"error: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def http(url: str, data: bytes | None = None, method: str = "GET") -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Run chart editor merge and server checks.")
+    p.add_argument("--port", type=int, default=5199, help="temporary server port")
+    return p.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = run([sys.executable, MAKE, "--out", tmp])
+        if proc.returncode != 0:
+            fail(proc.stderr or proc.stdout)
+        auto_map = os.path.join(tmp, "audio-map.json")
+        auto_board = os.path.join(tmp, "storyboard.json")
+        before_map = open(auto_map, encoding="utf-8").read()
+        before_board = open(auto_board, encoding="utf-8").read()
+        edits = {
+            "schema_version": 1,
+            "project_id": "fixture",
+            "updated_at": "2026-12-30T00:00:00Z",
+            "audio": {"file": "master.wav", "duration_s": 8.0, "sha256": ""},
+            "ops": [
+                {
+                    "op": "modify",
+                    "kind": "event",
+                    "id": "ev:kick:0.000:2",
+                    "fields": {"t": 0.02, "tier": 3},
+                    "base": {"t": 0.0, "tier": 2},
+                },
+                {
+                    "op": "add",
+                    "kind": "event",
+                    "id": "usr:miss-1",
+                    "data": {
+                        "id": "usr:miss-1",
+                        "t": 4.0,
+                        "type": "snare",
+                        "stem": "drums",
+                        "strength": 0.8,
+                        "tier": 2,
+                        "flag": "miss",
+                    },
+                },
+                {"op": "flag", "kind": "event", "id": "ev:hat:0.500:4", "flag": "false_positive"},
+                {
+                    "op": "modify",
+                    "kind": "lyric_word",
+                    "id": "ly:0:2.100:w0:2.100",
+                    "fields": {"end": 2.7},
+                    "base": {"end": 2.6},
+                },
+            ],
+            "bookmarks": [{"id": "bm:1", "t": 2.0, "label": "verse"}],
+            "notes": [{"id": "nt:1", "t": 6.0, "text": "drop hit"}],
+            "scene_notes": [{"id": "sn:1", "shot_id": "shot-02", "t": 2.0, "text": "hold the word longer"}],
+            "storyboard_ops": [
+                {
+                    "op": "modify",
+                    "id": "shot-02",
+                    "fields": {"intent": "Hold the sung line through the chop"},
+                    "base": {"intent": "Stage the first sung line"},
+                }
+            ],
+        }
+        with open(os.path.join(tmp, "edits.json"), "w", encoding="utf-8") as f:
+            json.dump(edits, f)
+        proc = run([sys.executable, APPLY, tmp])
+        if proc.returncode != 0:
+            fail(proc.stderr or proc.stdout)
+        if open(auto_map, encoding="utf-8").read() != before_map:
+            fail("apply_edits.py overwrote audio-map.json")
+        if open(auto_board, encoding="utf-8").read() != before_board:
+            fail("apply_edits.py overwrote storyboard.json")
+        merged = json.load(open(os.path.join(tmp, "audio-map.merged.json"), encoding="utf-8"))
+        ids = {e.get("id"): e for e in merged.get("events") or []}
+        if "usr:miss-1" not in ids:
+            fail("added miss event missing from merged map")
+        kick = ids.get("ev:kick:0.000:2")
+        if not kick or abs(float(kick["t"]) - 0.02) > 1e-6 or int(kick["tier"]) != 3:
+            fail(f"kick edit not applied: {kick}")
+        if "ev:hat:0.500:4" in ids:
+            fail("false positive hat still in merged events")
+        board = json.load(open(os.path.join(tmp, "storyboard.merged.json"), encoding="utf-8"))
+        shot = next(s for s in board["shots"] if s["id"] == "shot-02")
+        if shot.get("intent") != "Hold the sung line through the chop":
+            fail("storyboard edit not applied")
+        notes = json.load(open(os.path.join(tmp, "scene-notes.json"), encoding="utf-8"))
+        if not notes.get("notes"):
+            fail("scene notes not written")
+
+        server = subprocess.Popen(
+            [sys.executable, SERVE, tmp, "--port", str(args.port)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            ok = False
+            for _ in range(40):
+                try:
+                    code, body = http(f"http://127.0.0.1:{args.port}/api/project")
+                    if code == 200:
+                        ok = True
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            if not ok:
+                fail("serve.py did not start")
+            code, body = http(f"http://127.0.0.1:{args.port}/")
+            if code != 200 or b"Chart editor" not in body:
+                fail("index.html not served")
+            code, _ = http(f"http://127.0.0.1:{args.port}/api/file?name=../serve.py")
+            if code != 403:
+                fail(f"path escape was not blocked: {code}")
+            payload = json.dumps(edits).encode("utf-8")
+            code, body = http(
+                f"http://127.0.0.1:{args.port}/api/file?name=edits.json",
+                data=payload,
+                method="PUT",
+            )
+            if code != 200:
+                fail(f"save edits failed: {code} {body!r}")
+            saved = json.load(open(os.path.join(tmp, "edits.json"), encoding="utf-8"))
+            if saved.get("ops")[1]["id"] != "usr:miss-1":
+                fail("saved edits.json missing add op")
+            handoff = {
+                "schema_version": 1,
+                "kind": "motion-handoff",
+                "project_id": "fixture",
+                "created_at": "2026-12-30T00:00:00Z",
+                "updated_at": "2026-12-30T00:00:00Z",
+                "audio": edits["audio"],
+                "edits": edits,
+                "scene_notes": edits["scene_notes"],
+                "storyboard_ops": edits["storyboard_ops"],
+            }
+            code, body = http(
+                f"http://127.0.0.1:{args.port}/api/file?name=handoff.json",
+                data=json.dumps(handoff).encode("utf-8"),
+                method="PUT",
+            )
+            if code != 200:
+                fail("save handoff failed")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                server.kill()
+    print("editor tests: ok")
+
+
+if __name__ == "__main__":
+    main()

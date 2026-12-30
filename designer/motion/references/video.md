@@ -2,6 +2,8 @@
 
 Load from `../guide.md`. Storyboard before rendering. Lock cuts to `audio-map.json` `events[]` and `lyrics.json` via `../scripts/export_cues.py`. Do not invent timings. Shared freeze, drop, fill, and QA rules live in `../guide.md` and [audio.md](audio.md). If the video uses Blender cameras or 3D objects, also load [../../3d/guide.md](../../3d/guide.md). For a lyric video, write the beat sheet below before the storyboard.
 
+Write `storyboard.json` (`schema_version`, `shots[]` with `id`, `start`, `end`, `trigger_event_ids`, `intent`, `lyric`, `layout`, `camera`, `effects`, `transition`, `assets`, `text`). Before a rebuild, read `edits.json` or `handoff.json`, `scene-notes.json`, and the current storyboard. Apply the handoff with `../editor/apply_edits.py`. Human edits win. Change only edited shots and events unless a note asks for more. Rerun `../scripts/qa_sync.py` before rendering.
+
 ## Timeline conversion
 
 ```

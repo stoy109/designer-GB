@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "shots": [
+    {
+      "id": "shot-01",
+      "start": 0.0,
+      "end": 2.0,
+      "trigger_event_ids": [],
+      "intent": "Open on the intro pulse",
+      "lyric": "",
+      "layout": "wide hold",
+      "camera": {
+        "move": "slow drift",
+        "easing": "linear",
+        "framing": "wide"
+      },
+      "effects": [],
+      "transition": {
+        "in": "fade",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": ""
+    },
+    {
+      "id": "shot-02",
+      "start": 2.0,
+      "end": 6.0,
+      "trigger_event_ids": [
+        "ev:section:2.000:0"
+      ],
+      "intent": "Stage the first sung line",
+      "lyric": "Hold the line",
+      "layout": "left split",
+      "camera": {
+        "move": "push",
+        "easing": "ease-out",
+        "framing": "medium"
+      },
+      "effects": [
+        "signal"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "cut"
+      },
+      "assets": [],
+      "text": "Hold the line"
+    },
+    {
+      "id": "shot-03",
+      "start": 6.0,
+      "end": 8.0,
+      "trigger_event_ids": [],
+      "intent": "Land the drop",
+      "lyric": "",
+      "layout": "full bleed",
+      "camera": {
+        "move": "hit",
+        "easing": "ease-out",
+        "framing": "close"
+      },
+      "effects": [
+        "impact"
+      ],
+      "transition": {
+        "in": "cut",
+        "out": "fade"
+      },
+      "assets": [],
+      "text": ""
+    }
+  ]
+}

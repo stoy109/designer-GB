@@ -263,6 +263,13 @@ def check_osu_charts() -> None:
         fail(f"osu chart tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
 
+def check_editor() -> None:
+    script = ROOT / "designer" / "motion" / "editor" / "test" / "test_editor.py"
+    proc = run([sys.executable, str(script)])
+    if proc.returncode != 0 or "editor tests: ok" not in proc.stdout:
+        fail(f"editor tests failed: {proc.stderr.strip() or proc.stdout.strip()}")
+
+
 def check_qa_sync_self_test() -> None:
     script = ROOT / "designer" / "motion" / "scripts" / "qa_sync.py"
     proc = run([sys.executable, str(script), "--self-test"])
@@ -305,6 +312,7 @@ def main() -> int:
         ("kinetic sync", check_kinetic_sync),
         ("osu charts", check_osu_charts),
         ("qa_sync self-test", check_qa_sync_self_test),
+        ("chart editor", check_editor),
         ("blender_check self-test", check_blender_self_test),
     ]
     failed = 0
