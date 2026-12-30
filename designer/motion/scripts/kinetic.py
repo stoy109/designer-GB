@@ -34,9 +34,12 @@ MIDI_CLASS = {
 PRIORITY = {
     "drop": 100,
     "section": 90,
+    "chart_kiai": 88,
     "gap_shot": 80,
     "fill_release": 70,
     "fill_hit": 60,
+    "chart_stream": 58,
+    "chart_accent": 56,
     "vocal_chop": 50,
     "untranscribed_vocal": 50,
     "lyric": 40,
@@ -44,6 +47,8 @@ PRIORITY = {
     "crash": 30,
     "kick": 25,
     "snare": 20,
+    "chart_hold": 18,
+    "chart_hit": 16,
     "gap": 15,
     "dropout": 12,
     "hat": 5,
@@ -51,9 +56,12 @@ PRIORITY = {
 TIER_FOR_TYPE = {
     "drop": 4,
     "section": 4,
+    "chart_kiai": 4,
     "gap_shot": 4,
     "fill_release": 4,
     "fill_hit": 3,
+    "chart_stream": 3,
+    "chart_accent": 3,
     "vocal_chop": 4,
     "untranscribed_vocal": 4,
     "lyric": 2,
@@ -61,10 +69,13 @@ TIER_FOR_TYPE = {
     "crash": 2,
     "kick": 2,
     "snare": 2,
+    "chart_hold": 2,
+    "chart_hit": 2,
     "gap": 0,
     "dropout": 3,
     "hat": 1,
 }
+FILL_DENSITY_MIN = 3
 RELEASE_TOL_S = 0.08
 WINDOW_BEATS = 0.6
 VOCAL_GATE = 0.10
@@ -229,6 +240,16 @@ def continue_fills_past_release(
                     break
         return owned
 
+    def cap_after_density_rest(hits: list[float]) -> list[float]:
+        owned = [round(float(t), 3) for t in hits]
+        dense = [t for t in owned if dens_at.get(round(t, 3), 0) >= FILL_DENSITY_MIN]
+        if not dense:
+            return owned
+        last_dense = dense[-1]
+        limit = last_dense + 1.0 * beat_len_at(beats, last_dense) + 0.02
+        capped = [t for t in owned if t <= limit + 1e-9]
+        return capped or owned
+
     extended = [_fill_record(extend_hits(list(fill.get("hits") or [])), downbeats, sections) for fill in fills]
     merged: list[dict[str, Any]] = []
     for fill in extended:
@@ -248,9 +269,10 @@ def continue_fills_past_release(
         else:
             merged.append(fill)
     # Final invariant: no release may be followed by fill-density hits within 1 beat.
+    # Cap: burst ends when fill-density hits have stopped for more than 1 beat.
     out: list[dict[str, Any]] = []
     for fill in merged:
-        hits = extend_hits(list(fill.get("hits") or []))
+        hits = cap_after_density_rest(extend_hits(list(fill.get("hits") or [])))
         out.append(_fill_record(hits, downbeats, sections))
     return out
 

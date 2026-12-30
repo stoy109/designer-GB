@@ -20,6 +20,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import stems as stems_mod  # noqa: E402
 import kinetic  # noqa: E402
+import osu_charts  # noqa: E402
 
 SCHEMA_VERSION = 2
 ENERGY_HZ = 10
@@ -166,6 +167,13 @@ def parse_args() -> argparse.Namespace:
         help="stem backend; auto tries modal, mvsep, hf, onnx, demucs",
     )
     p.add_argument("--stems-dir", default="", help="directory to save or reuse stem WAVs")
+    p.add_argument("--title", default="", help="song title for optional osu! chart lookup")
+    p.add_argument("--artist", default="", help="artist name for optional osu! chart lookup")
+    p.add_argument("--title-unicode", default="", help="original-script title for chart lookup")
+    p.add_argument("--artist-unicode", default="", help="original-script artist for chart lookup")
+    p.add_argument("--osz", default="", help="local .osz chart archive; skip chart search")
+    p.add_argument("--osu-cache", default="", help="directory for downloaded .osz timing files")
+    p.add_argument("--skip-osu", action="store_true", help="skip osu! chart lookup")
     return p.parse_args()
 
 
@@ -708,6 +716,7 @@ def refresh_kinetic_events(amap: dict[str, Any]) -> None:
     hz = float(energy.get("hz") or ENERGY_HZ)
     amap["untranscribed_vocals"] = detect_untranscribed_vocals(vocals, lyrics, rms=rms or None, hz=hz) if lyrics else []
     amap["events"] = kinetic.build_events(amap)
+    osu_charts.merge_osu_events(amap)
     amap["event_table"] = build_event_table(amap)
 
 
@@ -1837,6 +1846,14 @@ def summarize(amap: dict[str, Any], plots: list[str]) -> None:
     events = amap.get("events") or []
     if events:
         print(f"events: {len(events)}")
+    osu = (amap.get("analysis") or {}).get("osu") or {}
+    if osu:
+        print(
+            "osu: "
+            f"used={osu.get('used')} rejected={osu.get('rejected')} "
+            f"confidence={(osu.get('align') or {}).get('confidence')} "
+            f"reason={osu.get('reason') or '-'}"
+        )
     sharp = amap.get("gaps") or []
     if sharp:
         print(f"gaps: {len(sharp)}")
@@ -1974,6 +1991,23 @@ def main() -> None:
         if amap.get("stems_energy"):
             amap.pop("hpss", None)
         finalize_energy(amap, y, sr, lock_sections=lock_sections)
+        if not args.skip_osu and (args.osz or args.title or args.artist or args.title_unicode or args.artist_unicode):
+            try:
+                osu_charts.attach_osu_charts(
+                    amap,
+                    wav_path,
+                    title=args.title,
+                    artist=args.artist,
+                    title_unicode=args.title_unicode,
+                    artist_unicode=args.artist_unicode,
+                    osz_path=args.osz,
+                    cache_dir=args.osu_cache,
+                    skip_search=bool(args.osz),
+                )
+                osu_charts.merge_osu_events(amap)
+            except Exception as e:  # noqa: BLE001 — chart lookup must never fail analysis
+                amap.setdefault("analysis", {})["osu"] = {"used": False, "reason": str(e)}
+                print(f"osu: skipped ({e})", file=sys.stderr)
         if args.overrides:
             with open(args.overrides, encoding="utf-8") as ov_f:
                 ov_drop = json.load(ov_f)
