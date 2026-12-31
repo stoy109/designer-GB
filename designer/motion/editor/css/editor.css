@@ -195,10 +195,24 @@ button:focus-visible, .tab:focus-visible, select:focus-visible, input:focus-visi
 .filter-list label { display: flex; gap: 6px; align-items: center; }
 .stack { flex-direction: column; align-items: stretch; }
 
-.timeline-wrap { display: grid; grid-template-rows: 28px auto auto minmax(8rem, 1fr) auto auto; min-width: 0; min-height: 28rem; background: #100e0c; }
+.timeline-wrap { display: grid; grid-template-rows: 28px auto auto auto minmax(8rem, 1fr) auto auto; min-width: 0; min-height: 28rem; background: #100e0c; }
 .timeline-wrap.is-scene { grid-template-rows: 28px auto minmax(7rem, 1fr) auto auto; }
 .timeline-wrap.is-scene .layer-chrome { display: none; }
 .layer-chrome { min-width: 0; }
+.chart-panel { display: grid; grid-template-rows: auto auto minmax(12rem, 1fr); min-height: 16rem; background: #100e0c; border-bottom: 1px solid var(--border); }
+.chart-toolbar, .chart-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; background: var(--surface); }
+.chart-row { display: flex; gap: 4px; align-items: center; }
+.chart-row.is-on button:first-child { outline: 2px solid var(--accent); }
+#mania { display: block; width: 100%; height: 16rem; }
+.timeline-wrap.is-scene .chart-panel,
+.timeline-wrap.is-timing .chart-panel { display: none; }
+.timing-panel { display: grid; gap: 8px; padding: 8px; background: #161410; overflow: auto; min-height: 16rem; }
+#lane-scroll[hidden] { display: none !important; }
+.timing-panel[hidden] { display: none !important; }
+.tp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tp-table th, .tp-table td { border-bottom: 1px solid var(--border); padding: 4px; text-align: left; }
+.tp-table input { width: 5.5rem; }
+.bm-list { display: grid; gap: 4px; }
 .pin-wrap { overflow: hidden; border-bottom: 1px solid var(--border); background: #100e0c; }
 .layer-tabs { display: flex; gap: 0; overflow-x: auto; background: var(--surface); border-bottom: 1px solid var(--border); }
 .layer-tabs [role="tab"] {
