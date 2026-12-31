@@ -28,7 +28,7 @@
   };
 
   function ed() {
-    return window.__editor;
+    return window.__editor || { state: { view: null, edits: {}, selection: [] }, snapTime: null };
   }
 
   function $(id) {
@@ -46,7 +46,9 @@
   }
 
   function refresh() {
+    if (!window.__editor || !window.__editor.state) return;
     const state = ed().state;
+    if (!state.amap && state.route !== "manual") return;
     let base = state.chartsBase;
     if (!base) {
       if (state.route === "manual") base = [];
@@ -57,7 +59,34 @@
     if (!ui.active && ui.charts[0]) ui.active = ui.charts[0].id;
     state.charts = ui.charts;
     renderList();
+    syncProps();
     draw();
+  }
+
+  function syncProps() {
+    const chart = activeChart();
+    if (!chart) return;
+    if ($("chart-keys")) $("chart-keys").value = String(chart.keys || 4);
+    if ($("chart-tag") && chart.tags && chart.tags[0]) $("chart-tag").value = chart.tags[0];
+    if ($("chart-lane-tags")) $("chart-lane-tags").value = (chart.lanes || []).join(", ");
+  }
+
+  function commitChartFields() {
+    const chart = activeChart();
+    if (!chart) return;
+    const keys = Math.max(1, Math.min(10, Number(($("chart-keys") && $("chart-keys").value) || chart.keys || 4)));
+    const tag = ($("chart-tag") && $("chart-tag").value) || (chart.tags && chart.tags[0]) || "other";
+    const lanes = (($("chart-lane-tags") && $("chart-lane-tags").value) || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nextLanes = lanes.length ? lanes : Array.from({ length: keys }, (_, i) => (chart.lanes && chart.lanes[i]) || "lane" + (i + 1));
+    while (nextLanes.length < keys) nextLanes.push("lane" + (nextLanes.length + 1));
+    nextLanes.length = keys;
+    ed().state.undo.push(JSON.parse(JSON.stringify(ed().state.edits)));
+    ops().push({ op: "modify_chart", chart: chart.id, fields: { keys: keys, tags: [tag], lanes: nextLanes } });
+    ed().state.dirty = true;
+    refresh();
   }
 
   function renderList() {
@@ -68,17 +97,26 @@
       const row = document.createElement("div");
       row.className = "chart-row" + (chart.id === ui.active ? " is-on" : "");
       row.dataset.chart = chart.id;
+      const chip = document.createElement("span");
+      chip.className = "chart-chip";
+      const tag = (chart.tags && chart.tags[0]) || "other";
+      const colors = { piano: "#d4a24a", drums: "#d06a3a", vocals: "#c45c6a", bass: "#4a9ec4", synth: "#8a7a4a", guitar: "#8aaa5a", strings: "#7a9e6a", fx: "#6a7a8a", chops: "#b07050", other: "#cfc6b4" };
+      chip.style.background = colors[tag] || colors.other;
       const name = document.createElement("button");
       name.type = "button";
-      name.textContent = chart.name + " · " + (chart.tags || []).join(",");
+      name.textContent = chart.name + " · " + (chart.keys || 4) + "K";
+      name.title = (chart.tags || []).join(", ");
       name.addEventListener("click", () => {
         ui.active = chart.id;
         renderList();
+        syncProps();
         draw();
       });
       const vis = document.createElement("button");
       vis.type = "button";
-      vis.textContent = chart.visible === false ? "Show" : "Hide";
+      vis.textContent = chart.visible === false ? "◌" : "◉";
+      vis.title = chart.visible === false ? "Show chart" : "Hide chart";
+      vis.setAttribute("aria-label", vis.title);
       vis.addEventListener("click", () => {
         chart.visible = chart.visible === false;
         const base = (ed().state.chartsBase || []).find((c) => c.id === chart.id);
@@ -88,14 +126,31 @@
       });
       const mute = document.createElement("button");
       mute.type = "button";
-      mute.textContent = chart.mute ? "Unmute" : "Mute";
+      mute.textContent = chart.mute ? "U" : "M";
+      mute.title = chart.mute ? "Unmute hits" : "Mute hits";
+      mute.setAttribute("aria-label", mute.title);
+      const solo = document.createElement("button");
+      solo.type = "button";
+      solo.textContent = "S";
+      solo.title = "Solo this chart";
+      solo.setAttribute("aria-label", "Solo this chart");
+      solo.addEventListener("click", () => {
+        ui.charts.forEach((c) => {
+          c.mute = c.id !== chart.id;
+        });
+        renderList();
+      });
       mute.addEventListener("click", () => {
         chart.mute = !chart.mute;
         renderList();
       });
+      row.appendChild(chip);
       row.appendChild(name);
-      row.appendChild(vis);
-      row.appendChild(mute);
+      const tools = document.createElement("span");
+      tools.appendChild(vis);
+      tools.appendChild(mute);
+      tools.appendChild(solo);
+      row.appendChild(tools);
       box.appendChild(row);
     });
   }
@@ -122,7 +177,7 @@
     const chart = activeChart();
     const wrap = canvas.parentElement;
     const width = Math.max(280, wrap.clientWidth);
-    const height = Math.max(220, wrap.clientHeight || 280);
+    const height = Math.max(160, canvas.clientHeight || wrap.clientHeight || 280);
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
@@ -169,7 +224,7 @@
           if (vertical) ctx.fillRect(x + 4, Math.min(y, y2), laneW - 8, Math.abs(y2 - y));
           ctx.globalAlpha = 1;
         }
-        if (vertical) ctx.fillRect(x + 3, y - 6, laneW - 6, 12);
+        if (vertical) ctx.fillRect(x + 3, y - 8, laneW - 6, 16);
         else ctx.fillRect(8 + (note.t - state.scrollSec) * state.pxPerSec, y, 8, 16);
       });
     });
@@ -400,7 +455,14 @@
       ed().state.dirty = true;
       refresh();
     });
-    $("chart-record").addEventListener("click", () => (ui.mode === "record" ? stopRecord() : startRecord()));
+    $("chart-record").addEventListener("click", () => {
+      if (ui.mode === "record") stopRecord();
+      else startRecord();
+      $("chart-record").textContent = ui.mode === "record" ? "Compose" : "Record";
+    });
+    if ($("chart-keys")) $("chart-keys").addEventListener("change", commitChartFields);
+    if ($("chart-tag")) $("chart-tag").addEventListener("change", commitChartFields);
+    if ($("chart-lane-tags")) $("chart-lane-tags").addEventListener("change", commitChartFields);
     $("chart-orient").addEventListener("click", () => {
       ui.orient = ui.orient === "vertical" ? "horizontal" : "vertical";
       draw();

@@ -101,6 +101,8 @@
         chart.notes.forEach((n) => {
           if (n.id === op.id) Object.assign(n, op.fields || {}, { source: "human" });
         });
+      } else if (op.op === "modify_chart") {
+        Object.assign(chart, op.fields || {});
       }
     });
     charts.forEach((c) => (c.notes || []).sort((a, b) => a.t - b.t || a.lane - b.lane));

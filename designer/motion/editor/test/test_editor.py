@@ -29,6 +29,10 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
+def run_env(cmd: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+
 def http(url: str, data: bytes | None = None, method: str = "GET") -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, method=method)
     if data is not None:
@@ -222,6 +226,31 @@ def main() -> None:
             )
             if code != 200:
                 fail("save handoff failed")
+            try:
+                import playwright  # noqa: F401
+            except ImportError:
+                print("layout tests: skipped (playwright missing)")
+            else:
+                empty = subprocess.Popen(
+                    [sys.executable, "-m", "http.server", str(args.port + 1), "--bind", "127.0.0.1"],
+                    cwd=EDITOR,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    env = os.environ.copy()
+                    env["EDITOR_LAYOUT_URL"] = f"http://127.0.0.1:{args.port}/"
+                    env["EDITOR_EMPTY_URL"] = f"http://127.0.0.1:{args.port + 1}/index.html"
+                    layout = os.path.join(HERE, "test_layout.py")
+                    proc = run_env([sys.executable, layout], env)
+                    if proc.returncode != 0 or "layout tests: ok" not in proc.stdout:
+                        fail(proc.stderr or proc.stdout or "layout tests failed")
+                finally:
+                    empty.terminate()
+                    try:
+                        empty.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        empty.kill()
         finally:
             server.terminate()
             try:
