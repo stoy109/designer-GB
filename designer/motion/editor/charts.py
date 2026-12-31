@@ -148,6 +148,8 @@ def apply_chart_ops(charts: list[dict[str, Any]], ops: list[dict[str, Any]], rep
                 if str(note.get("id")) == note_id_:
                     note.update(op.get("fields") or {})
                     note["source"] = "human"
+        elif action == "modify_chart":
+            chart.update(op.get("fields") or {})
     for chart in charts:
         chart["notes"] = sorted(chart.get("notes") or [], key=lambda n: (float(n.get("t") or 0), int(n.get("lane") or 0)))
     return charts

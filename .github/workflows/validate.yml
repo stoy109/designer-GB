@@ -17,6 +17,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python3 -m pip install 'librosa==1.0.1' matplotlib
+          python3 -m pip install 'librosa==1.0.1' matplotlib playwright
+          python3 -m playwright install --with-deps chromium firefox
       - name: Validate repository
         run: python3 scripts/validate_repo.py

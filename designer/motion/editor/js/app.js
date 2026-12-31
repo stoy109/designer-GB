@@ -688,6 +688,7 @@
 
   function afterLoad() {
     $("loader").classList.add("is-hidden");
+    document.body.classList.add("has-project");
     applyView();
     state.duration = durationOf();
     state.spec = new window.EditorSpectrogram.Bank();
@@ -705,6 +706,10 @@
     refreshCount("Loaded");
     state.dirty = false;
     $("dirty").textContent = "";
+    requestAnimationFrame(() => {
+      draw();
+      if (window.EditorMania) window.EditorMania.draw();
+    });
   }
 
   function pinnedLanes() {
@@ -867,9 +872,23 @@
     }
   }
 
+  function layoutPlayfield() {
+    const wrap = $("timeline");
+    const panel = $("chart-panel");
+    if (!wrap || !panel || panel.hidden || panel.dataset.resized === "1") return;
+    const chrome = ["ruler", "pin-wrap", "layer-chrome", "overview"].reduce((sum, id) => {
+      const el = id === "overview" ? document.querySelector(".overview-row") : $(id) || document.querySelector("." + id);
+      return sum + (el ? el.getBoundingClientRect().height : 0);
+    }, 5);
+    const remain = Math.max(160, wrap.clientHeight - chrome);
+    panel.style.flex = "0 0 " + Math.round(remain * 0.55) + "px";
+  }
+
   function draw() {
+    layoutPlayfield();
     const wrap = $("lane-scroll");
-    const width = Math.max(320, wrap.clientWidth);
+    const widthHost = wrap && !wrap.hidden ? wrap : $("timeline");
+    const width = Math.max(320, widthHost.clientWidth);
     lanes.width = width;
     if (pins) pins.width = width;
     ruler.width = width;
@@ -915,10 +934,10 @@
     if (!canvas) return;
     const width = Math.max(120, canvas.clientWidth);
     canvas.width = width;
-    canvas.height = 56;
+    canvas.height = 32;
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#100e0c";
-    ctx.fillRect(0, 0, width, 56);
+    ctx.fillRect(0, 0, width, 32);
     const dur = durationOf();
     if (state.samples && dur > 0) {
       ctx.strokeStyle = "#8a9a80";
@@ -933,29 +952,31 @@
           if (v < mn) mn = v;
           if (v > mx) mx = v;
         }
-        ctx.moveTo(x + 0.5, 28 - mx * 22);
-        ctx.lineTo(x + 0.5, 28 - mn * 22);
+        ctx.moveTo(x + 0.5, 16 - mx * 12);
+        ctx.lineTo(x + 0.5, 16 - mn * 12);
       }
       ctx.stroke();
     }
-    const viewW = ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec;
+    const laneWrap = $("lane-scroll");
+    const viewHost = laneWrap && !laneWrap.hidden ? laneWrap : $("timeline");
+    const viewW = (viewHost.clientWidth - LABEL_W) / state.pxPerSec;
     const x0 = (state.scrollSec / dur) * width;
     const x1 = ((state.scrollSec + viewW) / dur) * width;
     ctx.fillStyle = "rgba(208,106,58,0.18)";
-    ctx.fillRect(x0, 0, Math.max(4, x1 - x0), 56);
+    ctx.fillRect(x0, 0, Math.max(4, x1 - x0), 32);
     ctx.strokeStyle = "#d06a3a";
-    ctx.strokeRect(x0 + 0.5, 0.5, Math.max(4, x1 - x0) - 1, 55);
+    ctx.strokeRect(x0 + 0.5, 0.5, Math.max(4, x1 - x0) - 1, 31);
     if (state.loop && state.loopOn) {
       const lx0 = (state.loop[0] / dur) * width;
       const lx1 = (state.loop[1] / dur) * width;
       ctx.fillStyle = "rgba(74,158,196,0.28)";
-      ctx.fillRect(lx0, 40, Math.max(2, lx1 - lx0), 16);
+      ctx.fillRect(lx0, 22, Math.max(2, lx1 - lx0), 10);
     }
     const px = (state.time / dur) * width;
     ctx.strokeStyle = "#ece6da";
     ctx.beginPath();
     ctx.moveTo(px, 0);
-    ctx.lineTo(px, 56);
+    ctx.lineTo(px, 32);
     ctx.stroke();
   }
 
@@ -2545,7 +2566,8 @@
       audio.pause();
       preview.pause();
       state.playing = false;
-      $("btn-play").textContent = "Play";
+      $("btn-play").textContent = "▶";
+      $("btn-play").setAttribute("aria-label", "Play");
     } else {
       audio.playbackRate = state.rate;
       audio.play();
@@ -2554,7 +2576,8 @@
         preview.play().catch(() => {});
       }
       state.playing = true;
-      $("btn-play").textContent = "Pause";
+      $("btn-play").textContent = "❚❚";
+      $("btn-play").setAttribute("aria-label", "Pause");
     }
   }
 
@@ -3018,6 +3041,8 @@
     if ($("timing-panel")) $("timing-panel").hidden = tab !== "timing";
     if ($("layer-chrome")) $("layer-chrome").hidden = tab !== "music";
     if ($("chart-panel")) $("chart-panel").hidden = tab !== "music";
+    if ($("chart-split")) $("chart-split").hidden = tab !== "music";
+    if ($("chart-props")) $("chart-props").hidden = tab !== "music";
     if ($("lane-scroll")) $("lane-scroll").hidden = tab === "timing";
     if (tab === "timing") renderTimingTab();
     renderLayerChrome();
@@ -3217,6 +3242,9 @@
   function bind() {
     fillFilters();
     renderLayerChrome();
+    function showLoader() {
+      $("loader").classList.remove("is-hidden");
+    }
     function chooseRoute(route) {
       state.route = route;
       if ($("route-label")) $("route-label").textContent = "Route: " + route;
@@ -3232,9 +3260,76 @@
         draw();
       }
     }
-    if ($("route-manual")) $("route-manual").addEventListener("click", () => chooseRoute("manual"));
-    if ($("route-auto")) $("route-auto").addEventListener("click", () => chooseRoute("auto"));
-    if ($("route-open")) $("route-open").addEventListener("click", () => chooseRoute("open"));
+    if ($("route-manual")) $("route-manual").addEventListener("click", () => { chooseRoute("manual"); showLoader(); $("file-menu").hidden = true; });
+    if ($("route-auto")) $("route-auto").addEventListener("click", () => { chooseRoute("auto"); showLoader(); $("file-menu").hidden = true; });
+    if ($("route-open")) $("route-open").addEventListener("click", () => { chooseRoute("open"); showLoader(); $("file-menu").hidden = true; });
+    if ($("route-manual-start")) $("route-manual-start").addEventListener("click", () => chooseRoute("manual"));
+    if ($("route-auto-start")) $("route-auto-start").addEventListener("click", () => chooseRoute("auto"));
+    if ($("route-open-start")) $("route-open-start").addEventListener("click", () => chooseRoute("open"));
+    function toggleMenu(id) {
+      const menu = $(id);
+      if (menu) menu.hidden = !menu.hidden;
+    }
+    $("file-menu-btn").addEventListener("click", () => toggleMenu("file-menu"));
+    $("loop-menu-btn").addEventListener("click", () => toggleMenu("loop-menu"));
+    if ($("more-menu-btn")) $("more-menu-btn").addEventListener("click", () => toggleMenu("more-menu"));
+    function fitTopbar() {
+      const top = document.querySelector(".top");
+      const moreBtn = $("more-menu-btn");
+      const moreMenu = $("more-menu");
+      const transport = document.querySelector(".transport");
+      if (!top || !moreBtn || !moreMenu || !transport) return;
+      ["rate", "snap"].forEach((id) => {
+        const el = $(id);
+        if (el && el.parentElement === moreMenu) transport.insertBefore(el, $("chk-metro").parentElement);
+      });
+      moreBtn.hidden = true;
+      moreMenu.hidden = true;
+      if (top.scrollWidth > top.clientWidth + 1) {
+        moreBtn.hidden = false;
+        ["rate", "snap"].forEach((id) => {
+          const el = $(id);
+          if (el) moreMenu.appendChild(el);
+        });
+      }
+    }
+    fitTopbar();
+    window.addEventListener("resize", fitTopbar);
+    $("loop-clear").addEventListener("click", () => {
+      state.loopOn = false;
+      state.loop = null;
+      $("btn-loop").textContent = "Loop";
+      $("loop-menu").hidden = true;
+      draw();
+    });
+    $("layers-btn").addEventListener("click", () => {
+      $("layers-pop").hidden = !$("layers-pop").hidden;
+    });
+    $("pin-toggle").addEventListener("click", () => {
+      $("pin-wrap").classList.toggle("is-collapsed");
+      draw();
+    });
+    $("chart-split").addEventListener("mousedown", (e) => {
+      const startY = e.clientY;
+      const panel = $("chart-panel");
+      const startH = panel.getBoundingClientRect().height;
+      function move(ev) {
+        panel.dataset.resized = "1";
+        panel.style.flex = "0 0 " + Math.max(120, startH + (ev.clientY - startY)) + "px";
+        if (window.EditorMania) window.EditorMania.draw();
+      }
+      function up() {
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+      }
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
+    window.addEventListener("mousedown", (e) => {
+      if (!$("file-menu").contains(e.target) && e.target !== $("file-menu-btn")) $("file-menu").hidden = true;
+      if (!$("loop-menu").contains(e.target) && e.target !== $("loop-menu-btn") && e.target !== $("btn-loop")) $("loop-menu").hidden = true;
+      if ($("more-menu") && !$("more-menu").contains(e.target) && e.target !== $("more-menu-btn")) $("more-menu").hidden = true;
+    });
     $("btn-play").addEventListener("click", playPause);
     $("rate").addEventListener("change", () => {
       state.rate = Number($("rate").value);
@@ -3763,24 +3858,12 @@
     window.addEventListener("resize", draw);
     audio.addEventListener("ended", () => {
       state.playing = false;
-      $("btn-play").textContent = "Play";
+      $("btn-play").textContent = "▶";
+      $("btn-play").setAttribute("aria-label", "Play");
     });
   }
 
   async function boot() {
-    bind();
-    requestAnimationFrame(onFrame);
-    if (state.mode === "server") {
-      try {
-        const meta = await fetch("/api/project").then((r) => r.json());
-        if (meta.ok) await loadServerProject();
-        else setStatus("Open a project folder with serve.py");
-      } catch (err) {
-        setStatus("Server project not loaded; drop files or start serve.py with a folder");
-      }
-    } else {
-      setStatus("No-server mode: drop a project folder or choose files");
-    }
     window.__editor = {
       state,
       setTab,
@@ -3791,6 +3874,19 @@
       applyView,
       draw,
     };
+    bind();
+    requestAnimationFrame(onFrame);
+    if (state.mode === "server") {
+      try {
+        const meta = await fetch("/api/project").then((r) => r.json());
+        if (meta.ok) await loadServerProject();
+        else setStatus("Open a project folder with serve.py");
+      } catch (err) {
+        if (!state.amap) setStatus("Server project not loaded; drop files or start serve.py with a folder");
+      }
+    } else {
+      setStatus("No-server mode: drop a project folder or choose files");
+    }
   }
 
   boot();
