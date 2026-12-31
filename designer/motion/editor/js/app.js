@@ -423,7 +423,11 @@
       downbeats: downTimes,
       bars: barTimes,
     };
-    if (state.route === "manual") state.view.events = [];
+    if (state.charts && state.charts.length && window.EditorCharts && window.EditorCharts.chartsToEvents) {
+      state.view.events = window.EditorCharts.chartsToEvents(state.charts);
+    } else if (state.route === "manual") {
+      state.view.events = [];
+    }
     state.view.events.sort((a, b) => a.t - b.t);
     state.view.shots.sort((a, b) => a.start - b.start);
   }
@@ -486,12 +490,24 @@
   }
 
   function eventCount() {
+    const charts = state.charts || [];
+    if (charts.length) return charts.reduce((n, c) => n + ((c.notes || []).length), 0);
     return ((state.view && state.view.events) || []).length;
   }
 
   function refreshCount(prefix) {
+    const charts = state.charts || [];
     const n = eventCount();
-    setStatus((prefix ? prefix + " · " : "") + n + " events");
+    const selected = (state.selection || []).length;
+    const active = window.EditorMania && window.EditorMania.active ? window.EditorMania.active() : null;
+    const lane = window.EditorMania && window.EditorMania.ui ? window.EditorMania.ui.lane : 0;
+    const tags = active && window.EditorCharts ? window.EditorCharts.laneTags(active) : [];
+    const laneName = active ? (active.name + " / " + (tags[lane] || "lane") + " (" + (window.EditorCharts.laneKeyLabel(tags.length, lane) || "") + ")") : "";
+    const bits = [];
+    if (selected) bits.push(selected + " selected");
+    bits.push(n + " notes in " + charts.length + " charts");
+    if (laneName) bits.push("active lane: " + laneName);
+    setStatus((prefix ? prefix + " · " : "") + bits.join(" · "));
   }
 
   function snapTime(t) {
@@ -605,7 +621,13 @@
     const edits = await fetchJson("edits.json");
     state.edits = edits ? Object.assign(emptyEdits(), edits) : emptyEdits();
     const chartsFile = await fetchJson("charts.json");
+    state.chartsFile = chartsFile;
     state.chartsBase = chartsFile && chartsFile.charts ? chartsFile.charts : null;
+    if (chartsFile && chartsFile.route) state.route = chartsFile.route;
+    else if (state.edits && state.edits.route) state.route = state.edits.route;
+    if (chartsFile && chartsFile.timing_points && chartsFile.timing_points.length && !(state.edits.timing_points || []).length) {
+      state.edits.timing_points = chartsFile.timing_points;
+    }
     const master = (meta.media && meta.media.master) || "";
     if (master) await loadAudioFromUrl("/media/" + master);
     const stems = (meta.media && meta.media.stems) || [];
@@ -660,7 +682,10 @@
     state.amap = state.files["audio-map.json"];
     state.storyboard = state.files["storyboard.json"] || { schema_version: 1, shots: [] };
     state.edits = state.files["edits.json"] ? Object.assign(emptyEdits(), state.files["edits.json"]) : emptyEdits();
-    state.chartsBase = state.files["charts.json"] && state.files["charts.json"].charts ? state.files["charts.json"].charts : null;
+    state.chartsFile = state.files["charts.json"] || null;
+    state.chartsBase = state.chartsFile && state.chartsFile.charts ? state.chartsFile.charts : null;
+    if (state.chartsFile && state.chartsFile.route) state.route = state.chartsFile.route;
+    else if (state.edits && state.edits.route) state.route = state.edits.route;
     const audioName = currentAudioName();
     if (audioName && state.blobs[audioName]) await loadAudioFromBlob(state.blobs[audioName]);
     state.stemPeaks = {};
@@ -689,6 +714,7 @@
   function afterLoad() {
     $("loader").classList.add("is-hidden");
     document.body.classList.add("has-project");
+    document.body.classList.remove("no-project");
     applyView();
     state.duration = durationOf();
     state.spec = new window.EditorSpectrogram.Bank();
@@ -699,10 +725,12 @@
     draw();
     renderInspector();
     renderShotList();
-    restoreLayerTab();
     ensureTimingPoints();
     applyView();
-    if (window.EditorMania) window.EditorMania.refresh();
+    if (window.EditorMania) {
+      window.EditorMania.resetMigration();
+      window.EditorMania.refresh();
+    }
     refreshCount("Loaded");
     state.dirty = false;
     $("dirty").textContent = "";
@@ -872,20 +900,16 @@
     }
   }
 
-  function layoutPlayfield() {
-    const wrap = $("timeline");
-    const panel = $("chart-panel");
-    if (!wrap || !panel || panel.hidden || panel.dataset.resized === "1") return;
-    const chrome = ["ruler", "pin-wrap", "layer-chrome", "overview"].reduce((sum, id) => {
-      const el = id === "overview" ? document.querySelector(".overview-row") : $(id) || document.querySelector("." + id);
-      return sum + (el ? el.getBoundingClientRect().height : 0);
-    }, 5);
-    const remain = Math.max(160, wrap.clientHeight - chrome);
-    panel.style.flex = "0 0 " + Math.round(remain * 0.55) + "px";
-  }
-
   function draw() {
-    layoutPlayfield();
+    document.body.classList.toggle("tab-music", state.tab === "music");
+    document.body.classList.toggle("tab-scene", state.tab === "scene");
+    document.body.classList.toggle("tab-timing", state.tab === "timing");
+    document.body.classList.toggle("no-project", !state.amap);
+    if (state.tab === "music") {
+      if (window.EditorMania) window.EditorMania.draw();
+      drawOverview();
+      return;
+    }
     const wrap = $("lane-scroll");
     const widthHost = wrap && !wrap.hidden ? wrap : $("timeline");
     const width = Math.max(320, widthHost.clientWidth);
@@ -957,9 +981,10 @@
       }
       ctx.stroke();
     }
-    const laneWrap = $("lane-scroll");
+    const laneWrap = state.tab === "music" ? $("music-stage") : $("lane-scroll");
     const viewHost = laneWrap && !laneWrap.hidden ? laneWrap : $("timeline");
-    const viewW = (viewHost.clientWidth - LABEL_W) / state.pxPerSec;
+    const label = state.tab === "music" ? 0 : LABEL_W;
+    const viewW = (viewHost.clientWidth - label) / state.pxPerSec;
     const x0 = (state.scrollSec / dur) * width;
     const x1 = ((state.scrollSec + viewW) / dur) * width;
     ctx.fillStyle = "rgba(208,106,58,0.18)";
@@ -1435,6 +1460,10 @@
   }
 
   function selectAllActive() {
+    if (state.tab === "music" && window.EditorMania && window.EditorMania.selectAll) {
+      window.EditorMania.selectAll();
+      return;
+    }
     let marks = collectMarks(visibleLanes());
     if (state.loopOn && state.loop) {
       marks = marks.filter((m) => markEnd(m.item) >= state.loop[0] && markTime(m.item) <= state.loop[1]);
@@ -1643,7 +1672,11 @@
     if (!items.length) return;
     pushUndo();
     items.forEach((sel) => {
-      if (sel.item.t != null && sel.kind === "event") {
+      if (sel.kind === "chart_note") {
+        const t = snapTime(sel.item.t);
+        state.edits.chart_ops = state.edits.chart_ops || [];
+        state.edits.chart_ops.push({ op: "modify", chart: sel.chart, id: sel.id, fields: { t } });
+      } else if (sel.item.t != null && sel.kind === "event") {
         const t = snapTime(sel.item.t);
         state.edits.ops.push({ op: "modify", kind: "event", id: sel.id, fields: { t }, base: { t: sel.item.t } });
       } else if (sel.item.start != null) {
@@ -1656,6 +1689,7 @@
     });
     markDirty();
     applyView();
+    if (window.EditorMania) window.EditorMania.refresh();
     refreshSelectionItems();
     draw();
     renderInspector();
@@ -1719,6 +1753,13 @@
   function renderInspector() {
     const form = $("inspect-form");
     form.innerHTML = "";
+    if (state.tab === "music" && window.EditorMania && window.EditorMania.renderInspector) {
+      const handled = window.EditorMania.renderInspector(form, $("inspect-title"));
+      if (handled) {
+        updateShotNow();
+        return;
+      }
+    }
     const many = selectionList();
     if (many.length > 1) {
       renderBulkInspector(form, many);
@@ -1727,7 +1768,7 @@
     }
     const sel = state.selected;
     if (!sel || !sel.item) {
-      $("inspect-title").textContent = state.tab === "scene" ? "Scene overview" : "Music overview";
+      $("inspect-title").textContent = state.tab === "scene" ? "Scene overview" : "Project";
       form.appendChild(emptyInspector());
       updateShotNow();
       return;
@@ -2267,11 +2308,15 @@
       } else if (sel.kind === "chart_note") {
         state.edits.chart_ops = state.edits.chart_ops || [];
         state.edits.chart_ops.push({ op: "remove", chart: sel.chart, id: sel.id });
+      } else if (sel.kind === "chart") {
+        state.edits.chart_ops = state.edits.chart_ops || [];
+        state.edits.chart_ops.push({ op: "remove_chart", id: sel.id, chart: sel.id });
       }
     });
     clearSelection();
     markDirty();
     applyView();
+    if (window.EditorMania) window.EditorMania.refresh();
     draw();
     renderInspector();
     refreshCount("Deleted");
@@ -2331,9 +2376,9 @@
   async function saveEdits() {
     const payload = stampEdits();
     await saveNamed("edits.json", JSON.stringify(payload, null, 2) + "\n");
-    if (state.charts) {
-      await saveNamed("charts.json", JSON.stringify({ schema_version: 1, route: state.route, timing_points: state.edits.timing_points || [], charts: state.charts }, null, 2) + "\n");
-    }
+    const chartsPayload = window.EditorCharts.serialize(state.charts || [], state.route === "open" ? "auto" : state.route, state.edits.timing_points || []);
+    await saveNamed("charts.json", JSON.stringify(chartsPayload, null, 2) + "\n");
+    state.edits.route = state.route;
     if (payload.scene_notes && payload.scene_notes.length) {
       await saveNamed("scene-notes.json", JSON.stringify({ schema_version: 1, notes: payload.scene_notes }, null, 2) + "\n");
     }
@@ -2361,22 +2406,14 @@
     return lines;
   }
 
-  const EXPORT_LAYERS = [
-    ["beats", "Beats"],
-    ["sections", "Sections"],
-    ["lyrics", "Lyric timing"],
-    ["drums", "Drums"],
-    ["fills", "Fills / bursts"],
-    ["gaps", "Gaps / releases"],
-    ["chart", "Chart"],
-    ["chops", "Chops"],
-    ["bookmarks", "Bookmarks"],
-    ["notes", "Notes"],
-    ["shots", "Shots / scene notes"],
-  ];
+  function exportLayerRows() {
+    const rows = (state.charts || []).map((chart) => [chart.id, chart.name || chart.id]);
+    rows.push(["sections", "Sections"], ["lyrics", "Lyrics"], ["bookmarks", "Bookmarks"], ["shots", "Shots / scene notes"]);
+    return rows;
+  }
 
   function defaultExportChoice() {
-    return { layers: EXPORT_LAYERS.map((row) => row[0]), scope: "edited" };
+    return { layers: exportLayerRows().map((row) => row[0]), scope: "edited" };
   }
 
   function loadExportChoice() {
@@ -2400,7 +2437,7 @@
     const choice = loadExportChoice();
     const box = $("export-layers");
     box.innerHTML = "";
-    EXPORT_LAYERS.forEach((row) => {
+    exportLayerRows().forEach((row) => {
       const label = document.createElement("label");
       label.className = "check";
       const input = document.createElement("input");
@@ -2442,16 +2479,25 @@
   function filterEdits(edits, choice) {
     const allow = new Set(choice.layers);
     const out = clone(edits);
-    out.ops = (edits.ops || []).filter((op) => allow.has(layerOfOp(op)));
+    out.ops = (edits.ops || []).filter((op) => {
+      const kind = op.kind || "";
+      if (kind === "section") return allow.has("sections");
+      if (kind.indexOf("lyric") === 0) return allow.has("lyrics");
+      return true;
+    });
+    out.chart_ops = (edits.chart_ops || []).filter((op) => {
+      if (op.op === "add_chart" || op.op === "remove_chart" || op.op === "reorder_charts") return allow.has(op.id || op.chart);
+      return !op.chart || allow.has(op.chart);
+    });
     out.bookmarks = allow.has("bookmarks") ? edits.bookmarks || [] : [];
-    out.notes = allow.has("notes") ? edits.notes || [] : [];
+    out.notes = edits.notes || [];
     out.scene_notes = allow.has("shots") ? edits.scene_notes || [] : [];
     out.storyboard_ops = allow.has("shots") ? edits.storyboard_ops || [] : [];
     out.export_layers = choice.layers;
     out.export_scope = choice.scope;
     if (choice.scope === "all" && state.view) {
       out.included = {
-        events: (state.view.events || []).filter((ev) => allow.has(layerOfOp({ data: ev, kind: "event" }))),
+        events: (state.view.events || []).filter((ev) => !ev.chart_id || allow.has(ev.chart_id)),
         sections: allow.has("sections") ? state.view.sections || [] : [],
         lyrics: allow.has("lyrics") ? state.view.lyrics || [] : [],
         shots: allow.has("shots") ? state.view.shots || [] : [],
@@ -2476,8 +2522,10 @@
       notes: edits.notes,
       scene_notes: edits.scene_notes,
       storyboard_ops: edits.storyboard_ops,
-      charts: state.charts || [],
+      charts: (state.charts || []).filter((chart) => !(choice && choice.layers) || choice.layers.indexOf(chart.id) >= 0),
       chart_ops: edits.chart_ops || [],
+      sections: state.view && choice && choice.layers.indexOf("sections") >= 0 ? state.view.sections || [] : (state.view ? state.view.sections || [] : []),
+      lyrics: state.view ? state.view.lyrics || [] : [],
     };
   }
 
@@ -2629,6 +2677,7 @@
 
   function fillFilters() {
     const box = $("filter-list");
+    if (!box) return;
     box.innerHTML = "";
     FILTERS.forEach(([key, label]) => {
       const lab = document.createElement("label");
@@ -3039,13 +3088,14 @@
     $("timeline").classList.toggle("is-timing", tab === "timing");
     $("shot-panel").hidden = tab !== "scene";
     if ($("timing-panel")) $("timing-panel").hidden = tab !== "timing";
-    if ($("layer-chrome")) $("layer-chrome").hidden = tab !== "music";
-    if ($("chart-panel")) $("chart-panel").hidden = tab !== "music";
-    if ($("chart-split")) $("chart-split").hidden = tab !== "music";
-    if ($("chart-props")) $("chart-props").hidden = tab !== "music";
-    if ($("lane-scroll")) $("lane-scroll").hidden = tab === "timing";
+    if ($("music-stage")) $("music-stage").hidden = tab !== "music";
+    if ($("lane-scroll")) $("lane-scroll").hidden = tab !== "scene";
+    if ($("pin-wrap")) $("pin-wrap").hidden = tab !== "scene";
+    if ($("scene-ruler-row")) $("scene-ruler-row").hidden = tab !== "scene";
+    if ($("track-side")) $("track-side").hidden = tab !== "music";
+    if ($("scene-side")) $("scene-side").hidden = tab === "music";
+    if ($("chart-foot")) $("chart-foot").hidden = tab !== "music";
     if (tab === "timing") renderTimingTab();
-    renderLayerChrome();
     if (tab === "scene") $("shot-panel").style.height = state.shotSplit + "px";
     draw();
     renderInspector();
@@ -3240,10 +3290,12 @@
   }
 
   function bind() {
-    fillFilters();
-    renderLayerChrome();
-    function showLoader() {
+    function showLoader(canCancel) {
       $("loader").classList.remove("is-hidden");
+      if ($("loader-cancel")) $("loader-cancel").hidden = !canCancel;
+    }
+    function hideLoader() {
+      $("loader").classList.add("is-hidden");
     }
     function chooseRoute(route) {
       state.route = route;
@@ -3251,21 +3303,39 @@
       if (state.amap) {
         if (route === "manual") {
           state.chartsBase = [];
+          state.edits.chart_ops = [];
           state.edits.timing_points = timingPoints();
+          state.edits.sections = [];
         } else if (route === "auto") {
-          state.chartsBase = null;
+          state.chartsBase = window.EditorCharts.chartsFromEvents((state.amap && state.amap.events) || []);
+          state.edits.chart_ops = [];
+        } else {
+          state.chartsBase = state.chartsFile && state.chartsFile.charts ? state.chartsFile.charts : null;
         }
+        if (window.EditorMania) window.EditorMania.resetMigration();
         applyView();
         if (window.EditorMania) window.EditorMania.refresh();
         draw();
+        renderInspector();
+        refreshCount("Route " + route);
       }
     }
-    if ($("route-manual")) $("route-manual").addEventListener("click", () => { chooseRoute("manual"); showLoader(); $("file-menu").hidden = true; });
-    if ($("route-auto")) $("route-auto").addEventListener("click", () => { chooseRoute("auto"); showLoader(); $("file-menu").hidden = true; });
-    if ($("route-open")) $("route-open").addEventListener("click", () => { chooseRoute("open"); showLoader(); $("file-menu").hidden = true; });
+    function requestRoute(route) {
+      $("file-menu").hidden = true;
+      if (state.amap) {
+        chooseRoute(route);
+        if (route === "open") showLoader(true);
+        return;
+      }
+      chooseRoute(route);
+    }
+    if ($("route-manual")) $("route-manual").addEventListener("click", () => requestRoute("manual"));
+    if ($("route-auto")) $("route-auto").addEventListener("click", () => requestRoute("auto"));
+    if ($("route-open")) $("route-open").addEventListener("click", () => requestRoute("open"));
     if ($("route-manual-start")) $("route-manual-start").addEventListener("click", () => chooseRoute("manual"));
     if ($("route-auto-start")) $("route-auto-start").addEventListener("click", () => chooseRoute("auto"));
     if ($("route-open-start")) $("route-open-start").addEventListener("click", () => chooseRoute("open"));
+    if ($("loader-cancel")) $("loader-cancel").addEventListener("click", hideLoader);
     function toggleMenu(id) {
       const menu = $(id);
       if (menu) menu.hidden = !menu.hidden;
@@ -3302,28 +3372,9 @@
       $("loop-menu").hidden = true;
       draw();
     });
-    $("layers-btn").addEventListener("click", () => {
-      $("layers-pop").hidden = !$("layers-pop").hidden;
-    });
-    $("pin-toggle").addEventListener("click", () => {
+    if ($("pin-toggle")) $("pin-toggle").addEventListener("click", () => {
       $("pin-wrap").classList.toggle("is-collapsed");
       draw();
-    });
-    $("chart-split").addEventListener("mousedown", (e) => {
-      const startY = e.clientY;
-      const panel = $("chart-panel");
-      const startH = panel.getBoundingClientRect().height;
-      function move(ev) {
-        panel.dataset.resized = "1";
-        panel.style.flex = "0 0 " + Math.max(120, startH + (ev.clientY - startY)) + "px";
-        if (window.EditorMania) window.EditorMania.draw();
-      }
-      function up() {
-        window.removeEventListener("mousemove", move);
-        window.removeEventListener("mouseup", up);
-      }
-      window.addEventListener("mousemove", move);
-      window.addEventListener("mouseup", up);
     });
     window.addEventListener("mousedown", (e) => {
       if (!$("file-menu").contains(e.target) && e.target !== $("file-menu-btn")) $("file-menu").hidden = true;
@@ -3366,10 +3417,7 @@
     $("tab-timing").addEventListener("click", () => setTab("timing"));
     $("tab-scene").addEventListener("click", () => setTab("scene"));
     bindTimingTab();
-    $("btn-add-event").addEventListener("click", () => addEvent());
-    $("btn-add-bookmark").addEventListener("click", addBookmark);
-    $("btn-add-note").addEventListener("click", addNote);
-    $("btn-add-shot").addEventListener("click", addShot);
+    if ($("btn-add-shot")) $("btn-add-shot").addEventListener("click", addShot);
     $("shot-filter").addEventListener("input", () => {
       state.shotQuery = $("shot-filter").value;
       renderShotList();
@@ -3395,6 +3443,7 @@
       draw();
     });
     ["spec-gain", "spec-contrast", "spec-fmin", "spec-fmax"].forEach((id) => {
+      if (!$(id)) return;
       $(id).addEventListener("input", () => {
         state.specGain = Number($("spec-gain").value);
         state.specContrast = Number($("spec-contrast").value) / 100;
@@ -3713,25 +3762,38 @@
 
     window.addEventListener("keydown", (e) => {
       const tag = (e.target && e.target.tagName) || "";
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.shiftKey) {
+          if (state.redo.length) {
+            state.undo.push(clone(state.edits));
+            state.edits = state.redo.pop();
+            applyView();
+            if (window.EditorMania) window.EditorMania.refresh();
+            draw();
+            renderInspector();
+          }
+        } else if (state.undo.length) {
+          state.redo.push(clone(state.edits));
+          state.edits = state.undo.pop();
+          applyView();
+          if (window.EditorMania) window.EditorMania.refresh();
+          draw();
+          renderInspector();
+        }
+        return;
+      }
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         if (!(e.ctrlKey || e.metaKey)) return;
       }
+      if (window.EditorMania && window.EditorMania.onKey && window.EditorMania.onKey(e, true)) return;
       if (e.code === "Space") {
         e.preventDefault();
         playPause();
-      } else if (e.altKey && e.code && e.code.indexOf("Digit") === 0) {
-        e.preventDefault();
-        const n = e.code.slice(5);
-        const map = { 0: "all", 1: "beats", 2: "sections", 3: "lyrics", 4: "drums", 5: "fills", 6: "gaps", 7: "chart", 8: "chops", 9: "marks" };
-        if (map[n]) {
-          setTab("music");
-          setLayerTab(map[n]);
-        }
       } else if (e.key === "1" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("music");
-      else if (e.key === "2" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("scene");
-      else if (state.tab === "music" && !e.ctrlKey && !e.metaKey && !e.altKey && paletteHotkey(e.key)) {
-        e.preventDefault();
-      }
+      else if (e.key === "2" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("timing");
+      else if (e.key === "3" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("scene");
       else if (e.key === "?" || (e.shiftKey && e.key === "/")) $("help").showModal();
       else if (state.tab === "scene" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
@@ -3780,7 +3842,10 @@
         const map = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 3 };
         state.snap = map[e.key];
         $("snap").value = String(state.snap);
-      } else if (e.key === "a" && !e.ctrlKey && !e.metaKey) addEvent();
+      } else if ((e.key === "a" || e.key === "Enter") && !e.ctrlKey && !e.metaKey) {
+        if (state.tab === "music" && window.EditorMania) window.EditorMania.placeAtPlayhead();
+        else addEvent();
+      }
       else if (e.key === "i") setLoopEdge("in");
       else if (e.key === "o") setLoopEdge("out");
       else if (e.key === "l" && !e.ctrlKey) toggleLoop();
@@ -3814,22 +3879,15 @@
         quantizeSelection();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (tag !== "INPUT" && tag !== "TEXTAREA") deleteSelected();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (state.undo.length) {
-          state.redo.push(clone(state.edits));
-          state.edits = state.undo.pop();
-          applyView();
-          draw();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
         e.preventDefault();
         if (state.redo.length) {
           state.undo.push(clone(state.edits));
           state.edits = state.redo.pop();
           applyView();
+          if (window.EditorMania) window.EditorMania.refresh();
           draw();
+          renderInspector();
         }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -3864,6 +3922,7 @@
   }
 
   async function boot() {
+    document.body.classList.add("no-project", "tab-music");
     window.__editor = {
       state,
       setTab,
@@ -3873,6 +3932,12 @@
       addBookmark,
       applyView,
       draw,
+      seek,
+      snapTime,
+      renderInspector,
+      refreshCount,
+      deleteSelected,
+      showContextMenu,
     };
     bind();
     requestAnimationFrame(onFrame);

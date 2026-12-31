@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Chart helpers for the mania-style editor. Stdlib only."""
+"""Chart helpers for the music editor. Stdlib only."""
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -21,30 +22,116 @@ TAG_COLORS = {
     "chops": "#b07050",
     "other": "#cfc6b4",
 }
+TYPE_LANE = {
+    "crash": "cymbal",
+    "hit": "kick",
+    "vocal_chop": "chop",
+    "untranscribed_vocal": "untranscribed",
+    "chart_note": "note",
+    "chart_kiai": "kiai",
+    "chart_stream": "stream",
+    "fill_hit": "fill",
+    "burst": "burst",
+    "fill_release": "burst",
+    "gap": "gap",
+    "gap_shot": "gap",
+    "dropout": "release",
+}
 
 
 def note_id(chart_id: str, t: float, lane: int, index: int) -> str:
     return f"{chart_id}:n:{t:.3f}:{lane}:{index}"
 
 
-def empty_chart(chart_id: str, name: str, tags: list[str], keys: int, lanes: list[str], route: str, stem: str = "") -> dict[str, Any]:
+def lane_tags(chart: dict[str, Any]) -> list[str]:
+    tags: list[str] = []
+    for lane in chart.get("lanes") or []:
+        if isinstance(lane, dict):
+            tags.append(str(lane.get("tag") or ""))
+        else:
+            tags.append(str(lane))
+    return tags
+
+
+def lanes_as_objects(tags: list[str]) -> list[dict[str, str]]:
+    return [{"tag": tag} for tag in tags]
+
+
+def empty_chart(
+    chart_id: str,
+    name: str,
+    tags: list[str],
+    keys: int,
+    lanes: list[Any],
+    route: str,
+    stem: str = "",
+) -> dict[str, Any]:
+    tag_list = []
+    for lane in lanes:
+        tag_list.append(str(lane.get("tag") if isinstance(lane, dict) else lane))
+    if not tag_list:
+        tag_list = [f"lane{i + 1}" for i in range(max(1, keys))]
     return {
         "id": chart_id,
         "name": name,
         "tags": tags,
+        "tag": tags[0] if tags else "other",
         "tag_text": "",
         "stem": stem,
         "route": route,
-        "keys": keys,
-        "lanes": lanes,
+        "source": route,
+        "keys": len(tag_list),
+        "lanes": tag_list,
         "notes": [],
         "comment": "",
+        "collapsed": False,
+        "hidden": False,
+        "muted": False,
+        "visible": True,
+        "mute": False,
     }
+
+
+def normalize_chart(chart: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(chart)
+    tags = lane_tags(out)
+    if not tags:
+        keys = max(1, int(out.get("keys") or 1))
+        tags = [f"lane{i + 1}" for i in range(keys)]
+    notes = list(out.get("notes") or [])
+    if any(int(n.get("lane") or 0) >= len(tags) or int(n.get("lane") or 0) < 0 for n in notes):
+        if "unassigned" not in tags:
+            tags.append("unassigned")
+        dest = tags.index("unassigned")
+        for note in notes:
+            lane = int(note.get("lane") or 0)
+            if lane >= len(tags) or lane < 0:
+                note["lane"] = dest
+    out["lanes"] = tags
+    out["keys"] = len(tags)
+    out["notes"] = notes
+    if not out.get("tag"):
+        chart_tags = out.get("tags") or ["other"]
+        out["tag"] = chart_tags[0] if chart_tags else "other"
+    if "tags" not in out or not out["tags"]:
+        out["tags"] = [out.get("tag") or "other"]
+    out.setdefault("source", out.get("route") or "auto")
+    out.setdefault("collapsed", False)
+    hidden = bool(out.get("hidden") or out.get("visible") is False)
+    out["hidden"] = hidden
+    out["visible"] = not hidden
+    muted = bool(out.get("muted") or out.get("mute"))
+    out["muted"] = muted
+    out["mute"] = muted
+    return out
 
 
 def lane_for_event(event: dict[str, Any], chart: dict[str, Any]) -> int:
     typ = str(event.get("type") or "")
-    lanes = chart.get("lanes") or []
+    lanes = lane_tags(chart)
+    mapped = TYPE_LANE.get(typ, typ)
+    if mapped in lanes:
+        return lanes.index(mapped)
     if typ in lanes:
         return lanes.index(typ)
     if typ == "crash" and "cymbal" in lanes:
@@ -57,13 +144,12 @@ def lane_for_event(event: dict[str, Any], chart: dict[str, Any]) -> int:
         if typ == "chart_stream" and len(lanes) > 2:
             return min(2, len(lanes) - 1)
         return 0
-    # pitch/band split when a frequency is present
     hz = event.get("hz") or event.get("freq")
-    if hz and chart.get("keys"):
-        keys = int(chart["keys"])
+    keys = max(1, len(lanes) or int(chart.get("keys") or 1))
+    if hz:
         band = int(max(0, min(keys - 1, math.log2(max(40.0, float(hz)) / 40.0))))
         return band % keys
-    return abs(hash(typ)) % max(1, int(chart.get("keys") or 1))
+    return 0
 
 
 def charts_from_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -110,27 +196,129 @@ def charts_from_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "strength": event.get("strength"),
                 "tier": event.get("tier"),
                 "tag": typ,
+                "flag": event.get("flag"),
+                "source": event.get("source") or "auto",
             }
         )
-    out = [c for c in list(buckets.values()) + list(melodic.values()) if c["notes"]]
+    out = [normalize_chart(c) for c in list(buckets.values()) + list(melodic.values()) if c["notes"]]
     for chart_item in out:
         chart_item["notes"].sort(key=lambda n: (float(n["t"]), int(n["lane"])))
     return out
 
 
+def chart_for_event_type(charts: list[dict[str, Any]], typ: str) -> dict[str, Any] | None:
+    typ = str(typ or "")
+    wanted = None
+    if typ in {"kick", "snare", "hat", "tom", "crash", "hit"}:
+        wanted = "chart:drums"
+    elif typ in {"vocal_chop", "untranscribed_vocal"}:
+        wanted = "chart:chops"
+    elif typ.startswith("chart"):
+        wanted = "chart:osu"
+    elif typ in {"fill_hit", "burst", "fill_release"}:
+        wanted = "chart:fills"
+    elif typ in {"gap", "gap_shot", "dropout"}:
+        wanted = "chart:gaps"
+    if wanted:
+        for chart in charts:
+            if str(chart.get("id")) == wanted:
+                return chart
+    return charts[0] if charts else None
+
+
+def _chart_by_id(charts: list[dict[str, Any]], chart_id: str) -> dict[str, Any] | None:
+    for chart in charts:
+        if str(chart.get("id")) == chart_id:
+            return chart
+    return None
+
+
+def _note_index(charts: list[dict[str, Any]]) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+    found: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for chart in charts:
+        for note in chart.get("notes") or []:
+            found[str(note.get("id"))] = (chart, note)
+    return found
+
+
+def migrate_event_ops(charts: list[dict[str, Any]], ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    charts = [normalize_chart(c) for c in charts]
+    index = _note_index(charts)
+    for op in ops or []:
+        kind = str(op.get("kind") or op.get("target") or "event")
+        if kind not in {"event", ""}:
+            continue
+        action = str(op.get("op") or "")
+        item_id = str(op.get("id") or "")
+        if action == "add":
+            data = dict(op.get("data") or {})
+            new_id = str(data.get("id") or item_id)
+            data["id"] = new_id
+            if new_id in index:
+                continue
+            target = chart_for_event_type(charts, str(data.get("type") or ""))
+            if target is None:
+                target = empty_chart("chart:drums", "Drums", ["drums"], 5, DRUM_LANES[:], "manual", "drums")
+                charts.append(target)
+            lane = lane_for_event(data, target)
+            note = {
+                "id": new_id,
+                "t": float(data.get("t") or 0.0),
+                "lane": lane,
+                "end": data.get("end"),
+                "strength": data.get("strength"),
+                "tier": data.get("tier"),
+                "tag": data.get("type") or data.get("tag"),
+                "flag": data.get("flag"),
+                "source": "human",
+            }
+            target.setdefault("notes", []).append(note)
+            index[new_id] = (target, note)
+        elif action == "remove" or (action == "flag" and str(op.get("flag") or "") == "false_positive"):
+            found = index.pop(item_id, None)
+            if found:
+                chart, _note = found
+                chart["notes"] = [n for n in chart.get("notes") or [] if str(n.get("id")) != item_id]
+        elif action == "modify":
+            found = index.get(item_id)
+            if not found:
+                continue
+            _chart, note = found
+            fields = dict(op.get("fields") or {})
+            if "type" in fields and "tag" not in fields:
+                fields["tag"] = fields["type"]
+            note.update(fields)
+            note["source"] = "human"
+        elif action == "flag":
+            found = index.get(item_id)
+            if found:
+                found[1]["flag"] = op.get("flag")
+                found[1]["source"] = "human"
+    for chart in charts:
+        chart["notes"] = sorted(chart.get("notes") or [], key=lambda n: (float(n.get("t") or 0), int(n.get("lane") or 0)))
+        chart["keys"] = len(lane_tags(chart))
+    return charts
+
+
 def apply_chart_ops(charts: list[dict[str, Any]], ops: list[dict[str, Any]], report: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    charts = [normalize_chart(c) for c in charts]
     by_id = {str(c.get("id")): c for c in charts}
     for op in ops or []:
-        chart_id = str(op.get("chart") or "")
-        chart = by_id.get(chart_id)
         action = str(op.get("op") or "")
         if action == "add_chart":
-            data = dict(op.get("data") or {})
+            data = normalize_chart(dict(op.get("data") or {}))
             data["id"] = str(data.get("id") or op.get("id"))
             if data["id"] not in by_id:
                 charts.append(data)
                 by_id[data["id"]] = data
             continue
+        if action == "remove_chart":
+            chart_id = str(op.get("id") or op.get("chart") or "")
+            charts[:] = [c for c in charts if str(c.get("id")) != chart_id]
+            by_id.pop(chart_id, None)
+            continue
+        chart_id = str(op.get("chart") or "")
+        chart = by_id.get(chart_id)
         if chart is None:
             report.append({"kind": "chart", "id": chart_id, "detail": "chart missing; skipped"})
             continue
@@ -149,17 +337,78 @@ def apply_chart_ops(charts: list[dict[str, Any]], ops: list[dict[str, Any]], rep
                     note.update(op.get("fields") or {})
                     note["source"] = "human"
         elif action == "modify_chart":
-            chart.update(op.get("fields") or {})
+            fields = dict(op.get("fields") or {})
+            if "lanes" in fields:
+                fields["lanes"] = lane_tags({"lanes": fields["lanes"]})
+            chart.update(fields)
+            normalized = normalize_chart(chart)
+            chart.clear()
+            chart.update(normalized)
+        elif action == "add_lane":
+            tags = lane_tags(chart)
+            tags.append(str(op.get("tag") or f"lane{len(tags) + 1}"))
+            chart["lanes"] = tags
+            chart["keys"] = len(tags)
+        elif action == "remove_lane":
+            tags = lane_tags(chart)
+            lane = int(op.get("lane") or 0)
+            if lane < 0 or lane >= len(tags) or len(tags) <= 1:
+                continue
+            move_to = op.get("move_to")
+            kept = []
+            for note in chart.get("notes") or []:
+                note_lane = int(note.get("lane") or 0)
+                if note_lane == lane:
+                    if move_to is None:
+                        continue
+                    dest = int(move_to)
+                    if dest > lane:
+                        dest -= 1
+                    note["lane"] = max(0, dest)
+                    kept.append(note)
+                else:
+                    if note_lane > lane:
+                        note["lane"] = note_lane - 1
+                    kept.append(note)
+            tags.pop(lane)
+            chart["lanes"] = tags
+            chart["keys"] = len(tags)
+            chart["notes"] = kept
+        elif action == "move_lane":
+            tags = lane_tags(chart)
+            src = int(op.get("from") or 0)
+            dst = int(op.get("to") or 0)
+            if src < 0 or src >= len(tags) or dst < 0 or dst >= len(tags) or src == dst:
+                continue
+            tag = tags.pop(src)
+            tags.insert(dst, tag)
+            for note in chart.get("notes") or []:
+                lane = int(note.get("lane") or 0)
+                if lane == src:
+                    note["lane"] = dst
+                elif src < dst and src < lane <= dst:
+                    note["lane"] = lane - 1
+                elif dst < src and dst <= lane < src:
+                    note["lane"] = lane + 1
+            chart["lanes"] = tags
+            chart["keys"] = len(tags)
+        elif action == "reorder_charts":
+            order = [str(x) for x in (op.get("ids") or [])]
+            rank = {cid: i for i, cid in enumerate(order)}
+            charts.sort(key=lambda c: rank.get(str(c.get("id")), len(rank)))
+            by_id = {str(c.get("id")): c for c in charts}
+    charts = [normalize_chart(c) for c in charts]
     for chart in charts:
         chart["notes"] = sorted(chart.get("notes") or [], key=lambda n: (float(n.get("t") or 0), int(n.get("lane") or 0)))
+        chart["keys"] = len(lane_tags(chart))
     return charts
 
 
 def charts_to_events(charts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     events = []
     for chart in charts or []:
-        lanes = chart.get("lanes") or []
-        tags = chart.get("tags") or ["other"]
+        lanes = lane_tags(chart)
+        tags = chart.get("tags") or [chart.get("tag") or "other"]
         for note in chart.get("notes") or []:
             lane = int(note.get("lane") or 0)
             lane_tag = lanes[lane] if 0 <= lane < len(lanes) else f"lane{lane + 1}"
@@ -169,7 +418,7 @@ def charts_to_events(charts: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "t": float(note.get("t") or 0),
                     "end": note.get("end"),
                     "type": note.get("tag") or lane_tag,
-            "tags": [t for t in [note.get("tag"), lane_tag, chart.get("tag_text")] if t],
+                    "tags": [t for t in [note.get("tag"), lane_tag, chart.get("tag_text")] if t],
                     "stem": chart.get("stem") or tags[0],
                     "strength": note.get("strength") if note.get("strength") is not None else 0.7,
                     "tier": note.get("tier") if note.get("tier") is not None else 2,
@@ -177,11 +426,27 @@ def charts_to_events(charts: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "chart_tags": tags,
                     "lane": lane,
                     "lane_tag": lane_tag,
-                    "source": note.get("source") or chart.get("route") or "auto",
+                    "source": note.get("source") or chart.get("route") or chart.get("source") or "auto",
+                    "flag": note.get("flag"),
                 }
             )
     events.sort(key=lambda e: (e["t"], str(e.get("id") or "")))
     return events
+
+
+def serialize_charts(charts: list[dict[str, Any]], route: str, timing_points: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    out = []
+    for chart in charts:
+        item = normalize_chart(chart)
+        item["keys"] = len(lane_tags(item))
+        item["lanes"] = lanes_as_objects(lane_tags(item))
+        out.append(item)
+    return {
+        "schema_version": 2,
+        "route": route,
+        "timing_points": list(timing_points or []),
+        "charts": out,
+    }
 
 
 def column_x(lane: int, keys: int) -> int:
@@ -190,7 +455,7 @@ def column_x(lane: int, keys: int) -> int:
 
 
 def write_osu(chart: dict[str, Any], bpm: float, audio_name: str, title: str) -> str:
-    keys = int(chart.get("keys") or 4)
+    keys = int(chart.get("keys") or len(lane_tags(chart)) or 4)
     beat = 60000.0 / max(1.0, float(bpm or 120))
     lines = [
         "osu file format v14",
@@ -266,15 +531,21 @@ def parse_osu(text: str) -> dict[str, Any] | None:
             note["lane"] = note["lane"] % 4
         note["id"] = note_id(chart["id"], note["t"], note["lane"], i)
         chart["notes"].append(note)
-    return chart
+    return normalize_chart(chart)
+
+
+def load_charts_file(project: str) -> dict[str, Any] | None:
+    path = os.path.join(project, "charts.json")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def load_charts(project: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    path = os.path.join(project, "charts.json")
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        return list(data.get("charts") or [])
+    data = load_charts_file(project)
+    if data is not None:
+        return [normalize_chart(c) for c in list(data.get("charts") or [])]
     charts = charts_from_events(events)
     for name in sorted(os.listdir(project)):
         if name.endswith(".osu"):
