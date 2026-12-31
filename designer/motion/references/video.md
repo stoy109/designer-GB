@@ -36,7 +36,7 @@ Photosensitivity: never flash on every beat. Full-screen flashes stay under 3 pe
 5. **Pitch and register.** Drive height and weight from pitch contours and `register_shifts`.
 6. **Dropouts.** `micro_dropouts` or a stem going silent: strip or spotlight, then slam back. Keep motion if any stem plays.
 7. **Depth and loops.** Lightweight procedural camera. Volumetric backdrop at 1/4 resolution. Scrolling noise must be tileable. Repeating corridors share one lattice pitch `P`. Nearest props fade through a near-clip band instead of popping. Lyrics follow [lyrics.md](lyrics.md).
-8. **Preview.** Stills for every chapter plus motion-pair frames. Check crowding, palette, text overlap, missing CJK glyphs, safe margins, right-edge clipping, orphan wraps, karaoke-subtitle defaults, loop seams, and near-clip pops. Lyric videos: assigned keywords on screen, hold limits, camera-move share ≤ ~30% runtime, chorus restage, recurring subject, split-word punches fully on screen. Sample T4/T3 `events[]` within ±1 frame. Then run `../scripts/qa_sync.py`. After encode, `ffprobe` the MP4. Verify exported audio against the master by correlating windows at the start, middle, and end.
+8. **Preview.** Stills for every chapter plus motion-pair frames. Check crowding, palette, text overlap, missing CJK glyphs, safe margins, right-edge clipping, orphan wraps, karaoke-subtitle defaults, loop seams, and near-clip pops. Lyric videos: assigned keywords on screen, hold limits, camera-move share ≤ ~30% runtime, chorus restage, scenes follow each lyric line, split-word punches fully on screen. Sample T4/T3 `events[]` within ±1 frame. Then run `../scripts/qa_sync.py`. After encode, `ffprobe` the MP4. Verify exported audio against the master by correlating windows at the start, middle, and end.
 
 ## Lyric-driven staging
 
@@ -45,7 +45,7 @@ Chapter mood is the backdrop, not the storyboard.
 1. **Beat sheet.** For each lyric line, assign a visual beat for concrete nouns, verbs, and emotions. Then apply every `events[]` row. TTML times the sung line; it is not the full vocal map.
 2. **Cuts beat effects.** Chop, stutter, true-burst, or untranscribed-vocal hits change composition. Capped-fill hits on calm groove are T2 accents, not cuts. Sliding panels or recoloring inside one held frame fails. On T3/T4 hits the main text block and/or main subject must move, scale, or rotate. A camera framing label does not count unless the measured bbox or scale of that text or subject changes. Background-only pattern or color swaps fail. Glitch/RGB-split may accent a cut and must not hide lyrics for more than ~2–3 frames. Holding one scene and overlaying effects fails. Write `text-manifest.json` with every drawn string and the subject bbox.
 3. **Hold limit.** No scene or camera hold longer than ~8–10 s or 2 lyric lines. High energy: ~4 s. Topic change means picture change.
-4. **Subject.** A recurring procedural subject performs lyric actions. Empty fly-throughs are not enough.
+4. **Lyric staging.** Imagery follows each lyric line or verse and the music. Scenes change with what the line is about. Empty fly-throughs are not enough.
 5. **Camera grammar.** close-up, orbit, crane/tilt, whip or match cut, static hold, push. No single move over ~30% of runtime.
 6. **Layout budget.** Vocabulary and 25% cap in [lyrics.md](lyrics.md). Each section introduces at least one unused composition.
 7. **Repeated chorus.** Reuse motifs, vary staging.
