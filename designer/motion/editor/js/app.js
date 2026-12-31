@@ -58,6 +58,10 @@
     rate: 1,
     snap: 4,
     selected: null,
+    selection: [],
+    follow: false,
+    clipboard: null,
+    marquee: null,
     loop: null,
     loopOn: false,
     metro: false,
@@ -808,6 +812,15 @@
       ctx.fillStyle = "rgba(208,106,58,0.12)";
       ctx.fillRect(xOf(state.loop[0]), 0, (state.loop[1] - state.loop[0]) * state.pxPerSec, height);
     }
+    if (state.marquee && canvas === lanes) {
+      const m = state.marquee;
+      ctx.strokeStyle = "#7eb8a8";
+      ctx.fillStyle = "rgba(126,184,168,0.12)";
+      const x = Math.min(m.x0, m.x1);
+      const y = Math.min(m.y0, m.y1);
+      ctx.fillRect(x, y, Math.abs(m.x1 - m.x0), Math.abs(m.y1 - m.y0));
+      ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(m.x1 - m.x0), Math.abs(m.y1 - m.y0));
+    }
   }
 
   function draw() {
@@ -1042,7 +1055,7 @@
         if (layerOfType(typ) !== "drums") return;
       } else if (typ !== kind) return;
       const x = xOf(ev.t);
-      const sel = state.selected && state.selected.id === ev.id;
+        const sel = isSel(ev.id);
       ctx.fillStyle = ev.flag === "miss" ? "#c45c4a" : eventColor(ev);
       ctx.fillRect(x - (sel ? 3 : 2), y + 6, sel ? 6 : 4, h - 12);
     });
@@ -1066,7 +1079,7 @@
       if (!words) {
         const x = xOf(line.start);
         const w = Math.max(4, ((line.end || line.start) - line.start) * state.pxPerSec);
-        const sel = state.selected && state.selected.id === line.id;
+        const sel = isSel(line.id);
         ctx.fillStyle = sel ? "#e0b85a" : "#d4a24a";
         ctx.fillRect(x, y + 6, w, h - 12);
         ctx.fillStyle = "#1a100c";
@@ -1104,7 +1117,7 @@
       if (prefix && typ.indexOf(prefix) !== 0) return;
       const x = xOf(ev.t);
       ctx.fillStyle = ev.flag === "miss" ? "#c45c4a" : eventColor(ev);
-      const sel = state.selected && state.selected.id === ev.id;
+        const sel = isSel(ev.id);
       ctx.fillRect(x - (sel ? 2 : 1), y + 5, sel ? 4 : 2, h - 10);
     });
   }
@@ -1236,9 +1249,325 @@
     return { kind: "seek", t };
   }
 
+  function selectionList() {
+    if (state.selection && state.selection.length) return state.selection;
+    return state.selected ? [state.selected] : [];
+  }
+
+  function isSel(id) {
+    return selectionList().some((s) => s.id === id);
+  }
+
+  function setSelection(items) {
+    state.selection = items || [];
+    state.selected = state.selection.length ? state.selection[state.selection.length - 1] : null;
+  }
+
+  function clearSelection() {
+    state.selection = [];
+    state.selected = null;
+  }
+
+  function markTime(item) {
+    if (!item) return 0;
+    if (item.t != null) return Number(item.t);
+    return Number(item.start || 0);
+  }
+
+  function markEnd(item) {
+    if (!item) return 0;
+    if (item.end != null) return Number(item.end);
+    return markTime(item);
+  }
+
+  function collectMarks(rows) {
+    const out = [];
+    (rows || visibleLanes()).forEach((row) => {
+      if (row.id === "drums" || row.id.indexOf("drum:") === 0) {
+        const kind = row.id.indexOf("drum:") === 0 ? row.id.slice(5) : "";
+        const known = ["kick", "snare", "hat", "tom", "crash"];
+        (state.view.events || []).forEach((ev) => {
+          if (kind) {
+            if (kind === "other") {
+              if (known.indexOf(ev.type) >= 0 || layerOfType(ev.type) !== "drums") return;
+            } else if (ev.type !== kind) return;
+          } else if (["kick", "snare", "hat", "crash", "tom", "hit"].indexOf(ev.type) < 0) return;
+          out.push({ kind: "event", id: ev.id, item: ev, row: row.id });
+        });
+      } else if (row.id === "fills") {
+        (state.view.events || []).forEach((ev) => {
+          if (ev.type === "fill_hit" || ev.type === "burst" || ev.type === "fill_release") out.push({ kind: "event", id: ev.id, item: ev, row: row.id });
+        });
+      } else if (row.id === "gaps") {
+        (state.view.events || []).forEach((ev) => {
+          if (["gap", "gap_shot", "fill_release", "dropout"].indexOf(ev.type) >= 0) out.push({ kind: "event", id: ev.id, item: ev, row: row.id });
+        });
+      } else if (row.id === "chart") {
+        (state.view.events || []).forEach((ev) => {
+          if (String(ev.type || "").indexOf("chart") === 0) out.push({ kind: "event", id: ev.id, item: ev, row: row.id });
+        });
+      } else if (row.id === "chops") {
+        (state.view.events || []).forEach((ev) => {
+          if (ev.type === "vocal_chop" || ev.type === "untranscribed_vocal") out.push({ kind: "event", id: ev.id, item: ev, row: row.id });
+        });
+      } else if (row.id === "sections") {
+        (state.view.sections || []).forEach((sec) => out.push({ kind: "section", id: sec.id, item: sec, row: row.id }));
+      } else if (row.id === "lyrics") {
+        (state.view.lyrics || []).forEach((line) => out.push({ kind: "lyric_line", id: line.id, item: line, row: row.id }));
+      } else if (row.id === "words") {
+        (state.view.lyrics || []).forEach((line) => {
+          (line.words || []).forEach((w) => out.push({ kind: "lyric_word", id: w.id, item: w, row: row.id }));
+        });
+      } else if (row.id === "bookmarks") {
+        (state.view.bookmarks || []).forEach((m) => out.push({ kind: "bookmark", id: m.id, item: m, row: row.id }));
+      } else if (row.id === "notes") {
+        (state.view.notes || []).forEach((m) => out.push({ kind: "note", id: m.id, item: m, row: row.id }));
+      } else if (row.id === "shots") {
+        (state.view.shots || []).forEach((s) => out.push({ kind: "shot", id: s.id, item: s, row: row.id }));
+      } else if (row.id === "beats" || row.id === "downbeats") {
+        const times = row.id === "downbeats" ? ((state.view && state.view.downbeats) || []) : beats();
+        times.forEach((t) => out.push({ kind: "beat", id: "beat:" + Number(t).toFixed(3), item: { t }, row: row.id, down: row.id === "downbeats" }));
+      }
+    });
+    return out;
+  }
+
+  function marksInMarquee(x0, y0, x1, y1) {
+    const left = Math.min(x0, x1);
+    const right = Math.max(x0, x1);
+    const top = Math.min(y0, y1);
+    const bot = Math.max(y0, y1);
+    const t0 = tOf(left);
+    const t1 = tOf(right);
+    const rows = visibleLanes();
+    const hitRows = [];
+    let y = 0;
+    rows.forEach((row) => {
+      if (y < bot && y + row.h > top) hitRows.push(row);
+      y += row.h;
+    });
+    const seen = new Set();
+    return collectMarks(hitRows).filter((m) => {
+      if (seen.has(m.id)) return false;
+      const a = markTime(m.item);
+      const b = markEnd(m.item);
+      if (b < t0 || a > t1) return false;
+      seen.add(m.id);
+      return true;
+    });
+  }
+
+  function selectAllActive() {
+    let marks = collectMarks(visibleLanes());
+    if (state.loopOn && state.loop) {
+      marks = marks.filter((m) => markEnd(m.item) >= state.loop[0] && markTime(m.item) <= state.loop[1]);
+    }
+    setSelection(marks);
+    renderInspector();
+    draw();
+    renderShotList();
+    refreshCount(marks.length + " selected");
+  }
+
+  function refreshSelectionItems() {
+    state.selection = selectionList().map((s) => findSelected(s.kind, s.id)).filter(Boolean);
+    state.selected = state.selection.length ? state.selection[state.selection.length - 1] : null;
+  }
+
+  function bulkModify(key, value) {
+    const items = selectionList();
+    if (!items.length) return;
+    pushUndo();
+    items.forEach((sel) => {
+      if (sel.kind === "event") {
+        state.edits.ops.push({ op: "modify", kind: "event", id: sel.id, fields: { [key]: value }, base: { [key]: sel.item[key] } });
+      } else if (sel.kind === "shot") {
+        state.edits.storyboard_ops.push({ op: "modify", id: sel.id, fields: { [key]: value }, base: { [key]: sel.item[key] } });
+      } else if (sel.kind === "lyric_line" || sel.kind === "lyric_word" || sel.kind === "section") {
+        state.edits.ops.push({ op: "modify", kind: sel.kind, id: sel.id, fields: { [key]: value }, base: { [key]: sel.item[key] } });
+      }
+    });
+    markDirty();
+    applyView();
+    refreshSelectionItems();
+    draw();
+    renderInspector();
+    renderShotList();
+    refreshCount("Edited " + items.length);
+  }
+
+  function shiftSelection(delta, snap) {
+    const items = selectionList();
+    if (!items.length) return;
+    pushUndo();
+    items.forEach((sel) => {
+      if (sel.item.t != null) {
+        let t = Math.max(0, Number(sel.item.t) + delta);
+        if (snap) t = snapTime(t);
+        if (sel.kind === "event") state.edits.ops.push({ op: "modify", kind: "event", id: sel.id, fields: { t }, base: { t: sel.item.t } });
+        else if (sel.kind === "bookmark") {
+          const m = state.edits.bookmarks.find((b) => b.id === sel.id);
+          if (m) m.t = t;
+        } else if (sel.kind === "note") {
+          const m = state.edits.notes.find((b) => b.id === sel.id);
+          if (m) m.t = t;
+        }
+      } else if (sel.item.start != null) {
+        const dur = markEnd(sel.item) - markTime(sel.item);
+        let start = Math.max(0, Number(sel.item.start) + delta);
+        if (snap) start = snapTime(start);
+        const fields = { start, end: start + dur };
+        if (sel.kind === "shot") state.edits.storyboard_ops.push({ op: "modify", id: sel.id, fields, base: { start: sel.item.start, end: sel.item.end } });
+        else state.edits.ops.push({ op: "modify", kind: sel.kind, id: sel.id, fields, base: { start: sel.item.start, end: sel.item.end } });
+      }
+    });
+    markDirty();
+    applyView();
+    refreshSelectionItems();
+    draw();
+    renderInspector();
+    refreshCount("Moved " + items.length);
+  }
+
+  function copySelection(cut) {
+    const items = selectionList();
+    if (!items.length) return;
+    state.clipboard = items.map((s) => ({ kind: s.kind, item: clone(s.item) }));
+    if (cut) deleteSelected();
+    else refreshCount("Copied " + items.length);
+  }
+
+  function pasteSelection() {
+    if (!state.clipboard || !state.clipboard.length) return;
+    pushUndo();
+    const origin = Math.min.apply(null, state.clipboard.map((c) => markTime(c.item)));
+    const dest = snapTime(playheadTime());
+    const delta = dest - origin;
+    const added = [];
+    state.clipboard.forEach((c) => {
+      if (c.kind === "event") {
+        const id = uid("usr");
+        const data = clone(c.item);
+        data.id = id;
+        data.t = Math.max(0, Number(data.t) + delta);
+        data.source = "human";
+        state.edits.ops.push({ op: "add", kind: "event", id, data });
+        added.push({ kind: "event", id });
+      } else if (c.kind === "bookmark") {
+        const item = { id: uid("bm"), t: Math.max(0, Number(c.item.t) + delta), label: c.item.label || "mark" };
+        state.edits.bookmarks.push(item);
+        added.push({ kind: "bookmark", id: item.id });
+      } else if (c.kind === "note") {
+        const item = { id: uid("nt"), t: Math.max(0, Number(c.item.t) + delta), text: c.item.text || "note" };
+        state.edits.notes.push(item);
+        added.push({ kind: "note", id: item.id });
+      } else if (c.kind === "shot") {
+        const id = uid("shot");
+        const data = clone(c.item);
+        const dur = markEnd(data) - markTime(data);
+        data.id = id;
+        data.start = Math.max(0, Number(data.start) + delta);
+        data.end = data.start + dur;
+        state.edits.storyboard_ops.push({ op: "add", id, data });
+        added.push({ kind: "shot", id });
+      }
+    });
+    markDirty();
+    applyView();
+    setSelection(added.map((a) => findSelected(a.kind, a.id)).filter(Boolean));
+    draw();
+    renderInspector();
+    renderShotList();
+    refreshCount("Pasted " + added.length);
+  }
+
+  function quantizeSelection() {
+    const items = selectionList();
+    if (!items.length) return;
+    pushUndo();
+    items.forEach((sel) => {
+      if (sel.item.t != null && sel.kind === "event") {
+        const t = snapTime(sel.item.t);
+        state.edits.ops.push({ op: "modify", kind: "event", id: sel.id, fields: { t }, base: { t: sel.item.t } });
+      } else if (sel.item.start != null) {
+        const dur = markEnd(sel.item) - markTime(sel.item);
+        const start = snapTime(sel.item.start);
+        const fields = { start, end: start + dur };
+        if (sel.kind === "shot") state.edits.storyboard_ops.push({ op: "modify", id: sel.id, fields, base: { start: sel.item.start } });
+        else state.edits.ops.push({ op: "modify", kind: sel.kind, id: sel.id, fields, base: { start: sel.item.start } });
+      }
+    });
+    markDirty();
+    applyView();
+    refreshSelectionItems();
+    draw();
+    renderInspector();
+    refreshCount("Quantized " + items.length);
+  }
+
+  function mixedValue(items, key) {
+    const first = items[0].item[key];
+    return items.every((s) => String(s.item[key]) === String(first)) ? first : "";
+  }
+
+  function renderBulkInspector(form, items) {
+    $("inspect-title").textContent = items.length + " selected";
+    const events = items.filter((s) => s.kind === "event");
+    if (events.length === items.length) {
+      const layer = layerOfType(events[0].item.type);
+      const sameLayer = events.every((s) => layerOfType(s.item.type) === layer);
+      const types = sameLayer ? (LAYER_TYPES[layer] || []) : [];
+      if (types.length) {
+        form.appendChild(selectField("Type", mixedValue(events, "type") || "", types.concat(mixedValue(events, "type") ? [] : [""]), (value) => {
+          if (value) bulkModify("type", value);
+        }));
+      }
+      form.appendChild(selectField("Tier", mixedValue(events, "tier") === "" ? "" : String(mixedValue(events, "tier")), ["", "0", "1", "2", "3", "4"], (value) => {
+        if (value !== "") bulkModify("tier", Number(value));
+      }));
+      const stems = sameLayer ? (LAYER_STEMS[layer] || ["mix"]) : ["drums", "vocals", "mix", "chart"];
+      form.appendChild(selectField("Stem", mixedValue(events, "stem") || "", stems.concat([""]), (value) => {
+        if (value) bulkModify("stem", value);
+      }));
+      const miss = document.createElement("button");
+      miss.type = "button";
+      miss.textContent = "Mark miss";
+      miss.addEventListener("click", () => flagSelection("miss"));
+      const fp = document.createElement("button");
+      fp.type = "button";
+      fp.textContent = "False positive";
+      fp.addEventListener("click", () => flagSelection("false_positive"));
+      form.appendChild(miss);
+      form.appendChild(fp);
+    }
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "Mixed values stay blank until you choose one.";
+    form.appendChild(note);
+  }
+
+  function flagSelection(flag) {
+    const items = selectionList().filter((s) => s.kind === "event");
+    if (!items.length) return;
+    pushUndo();
+    items.forEach((s) => state.edits.ops.push({ op: "flag", kind: "event", id: s.id, flag }));
+    markDirty();
+    applyView();
+    refreshSelectionItems();
+    draw();
+    renderInspector();
+    refreshCount(flag === "miss" ? "Marked miss" : "Marked false positive");
+  }
+
   function renderInspector() {
     const form = $("inspect-form");
     form.innerHTML = "";
+    const many = selectionList();
+    if (many.length > 1) {
+      renderBulkInspector(form, many);
+      updateShotNow();
+      return;
+    }
     const sel = state.selected;
     if (!sel || !sel.item) {
       $("inspect-title").textContent = state.tab === "scene" ? "Scene overview" : "Music overview";
@@ -1613,6 +1942,17 @@
       const item = state.view.lyrics.find((e) => e.id === id);
       return item ? { kind, id, item } : null;
     }
+    if (kind === "lyric_word") {
+      for (const line of state.view.lyrics || []) {
+        const item = (line.words || []).find((w) => w.id === id);
+        if (item) return { kind, id, item };
+      }
+      return null;
+    }
+    if (kind === "beat") {
+      const t = Number(String(id).replace("beat:", ""));
+      return { kind, id, item: { t } };
+    }
     if (kind === "section") {
       const item = state.view.sections.find((e) => e.id === id);
       return item ? { kind, id, item } : null;
@@ -1746,20 +2086,22 @@
   }
 
   function deleteSelected() {
-    const sel = state.selected;
-    if (!sel) return;
+    const items = selectionList();
+    if (!items.length) return;
     pushUndo();
-    if (sel.kind === "event") state.edits.ops.push({ op: "remove", kind: "event", id: sel.id });
-    else if (sel.kind === "shot") state.edits.storyboard_ops.push({ op: "remove", id: sel.id });
-    else if (sel.kind === "bookmark") state.edits.bookmarks = state.edits.bookmarks.filter((b) => b.id !== sel.id);
-    else if (sel.kind === "note") state.edits.notes = state.edits.notes.filter((b) => b.id !== sel.id);
-    else if (sel.kind === "section") state.edits.ops.push({ op: "remove", kind: "section", id: sel.id });
-    else if (sel.kind === "lyric_line") state.edits.ops.push({ op: "remove", kind: "lyric_line", id: sel.id });
-    else if (sel.kind === "beat") {
-      state.edits.beat_ops = state.edits.beat_ops || [];
-      state.edits.beat_ops.push({ op: "remove", kind: sel.down ? "downbeat" : "beat", t: sel.item.t });
-    }
-    state.selected = null;
+    items.forEach((sel) => {
+      if (sel.kind === "event") state.edits.ops.push({ op: "remove", kind: "event", id: sel.id });
+      else if (sel.kind === "shot") state.edits.storyboard_ops.push({ op: "remove", id: sel.id });
+      else if (sel.kind === "bookmark") state.edits.bookmarks = state.edits.bookmarks.filter((b) => b.id !== sel.id);
+      else if (sel.kind === "note") state.edits.notes = state.edits.notes.filter((b) => b.id !== sel.id);
+      else if (sel.kind === "section") state.edits.ops.push({ op: "remove", kind: "section", id: sel.id });
+      else if (sel.kind === "lyric_line") state.edits.ops.push({ op: "remove", kind: "lyric_line", id: sel.id });
+      else if (sel.kind === "beat") {
+        state.edits.beat_ops = state.edits.beat_ops || [];
+        state.edits.beat_ops.push({ op: "remove", kind: sel.down ? "downbeat" : "beat", t: sel.item.t });
+      }
+    });
+    clearSelection();
     markDirty();
     applyView();
     draw();
@@ -1768,14 +2110,19 @@
   }
 
   function nudge(dir) {
-    const sel = state.selected;
-    if (!sel || !sel.item) return;
+    const items = selectionList();
+    if (!items.length) return;
     const b = beats();
     const beat = b.length > 1 ? b[1] - b[0] : 0.5;
     const step = beat / (state.snap || 4);
-    if (sel.kind === "event") commitField(sel, "t", String(Math.max(0, sel.item.t + dir * step)));
-    else if (sel.item.t != null) commitField(sel, "t", String(Math.max(0, sel.item.t + dir * step)));
-    else if (sel.item.start != null) commitField(sel, "start", String(Math.max(0, sel.item.start + dir * step)));
+    if (items.length === 1) {
+      const sel = items[0];
+      if (sel.kind === "event") commitField(sel, "t", String(Math.max(0, sel.item.t + dir * step)));
+      else if (sel.item.t != null) commitField(sel, "t", String(Math.max(0, sel.item.t + dir * step)));
+      else if (sel.item.start != null) commitField(sel, "start", String(Math.max(0, sel.item.start + dir * step)));
+      return;
+    }
+    shiftSelection(dir * step, false);
   }
 
   function stampEdits() {
@@ -2092,6 +2439,12 @@
         }
       }
       if (preview.src && Math.abs(preview.currentTime - state.time) > 0.12) preview.currentTime = state.time;
+      if (state.follow) {
+        const viewW = Math.max(0.2, ($("lane-scroll").clientWidth - LABEL_W) / state.pxPerSec);
+        if (state.time < state.scrollSec || state.time > state.scrollSec + viewW * 0.85) {
+          state.scrollSec = Math.max(0, state.time - viewW * 0.2);
+        }
+      }
       draw();
       updateShotNow();
     }
@@ -2133,6 +2486,9 @@
     const palette = PALETTES[id] || PALETTES.all;
     const firstEvent = palette.find((row) => TYPE_DEFAULTS[row[0]]);
     if (firstEvent) state.paletteType = firstEvent[0];
+    const visible = new Set(collectMarks(visibleLanes()).map((m) => m.id));
+    const kept = selectionList().filter((s) => visible.has(s.id));
+    if (kept.length !== selectionList().length) setSelection(kept);
     renderLayerChrome();
     draw();
     renderInspector();
@@ -2153,14 +2509,15 @@
       btn.addEventListener("click", () => setLayerTab(row[0]));
       bar.appendChild(btn);
     });
-    const box = $("layer-palette");
+    const box = $("layer-palette-bar") || $("layer-palette");
     if (!box) return;
     box.innerHTML = "";
     (PALETTES[state.layerTab] || []).forEach((row) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.dataset.palette = row[0];
-      btn.textContent = row[1] + " (" + row[2].toUpperCase() + ")";
+      btn.textContent = row[1];
+      btn.title = row[1] + " (" + row[2].toUpperCase() + ")";
       if (state.paletteType === row[0] || state.sectionEnergy === row[0]) btn.classList.add("is-on");
       btn.addEventListener("click", () => runPalette(row[0]));
       box.appendChild(btn);
@@ -2333,6 +2690,34 @@
     return true;
   }
 
+  function showContextMenu(x, y) {
+    const menu = $("ctx-menu");
+    menu.innerHTML = "";
+    const actions = [
+      ["Copy", () => copySelection(false)],
+      ["Cut", () => copySelection(true)],
+      ["Paste", () => pasteSelection()],
+      ["Duplicate", () => { copySelection(false); pasteSelection(); }],
+      ["Quantize", () => quantizeSelection()],
+      ["Delete", () => deleteSelected()],
+      ["Mark miss", () => flagSelection("miss")],
+      ["False positive", () => flagSelection("false_positive")],
+    ];
+    actions.forEach((row) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = row[0];
+      btn.addEventListener("click", () => {
+        menu.hidden = true;
+        row[1]();
+      });
+      menu.appendChild(btn);
+    });
+    menu.hidden = false;
+    menu.style.left = x + "px";
+    menu.style.top = y + "px";
+  }
+
   function setTab(tab) {
     state.tab = tab;
     $("tab-music").classList.toggle("is-on", tab === "music");
@@ -2341,7 +2726,7 @@
     $("tab-scene").setAttribute("aria-pressed", tab === "scene" ? "true" : "false");
     $("timeline").classList.toggle("is-scene", tab === "scene");
     $("shot-panel").hidden = tab !== "scene";
-    if ($("layer-palette")) $("layer-palette").hidden = tab !== "music";
+    if ($("layer-chrome")) $("layer-chrome").hidden = tab !== "music";
     renderLayerChrome();
     if (tab === "scene") $("shot-panel").style.height = state.shotSplit + "px";
     draw();
@@ -2488,7 +2873,7 @@
     for (let i = start; i < end; i++) {
       const row = rows[i];
       const el = document.createElement("div");
-      el.className = "shot-row" + (state.selected && state.selected.id === row.id ? " is-on" : "");
+      el.className = "shot-row" + (isSel(row.id) ? " is-on" : "");
       el.style.position = "absolute";
       el.style.top = i * ROW_SAFE() + "px";
       el.style.left = "0";
@@ -2508,7 +2893,26 @@
         flags.appendChild(b);
       });
       el.appendChild(flags);
-      el.addEventListener("click", () => selectShot(row.id, true));
+      el.addEventListener("click", (ev) => {
+        const item = state.view.shots.find((s) => s.id === row.id);
+        if (!item) return;
+        const hit = { kind: "shot", id: row.id, item };
+        if (ev.ctrlKey || ev.metaKey) {
+          const cur = selectionList().slice();
+          const idx = cur.findIndex((s) => s.id === row.id);
+          if (idx >= 0) cur.splice(idx, 1);
+          else cur.push(hit);
+          setSelection(cur);
+        } else if (ev.shiftKey) {
+          const cur = selectionList().filter((s) => s.kind === "shot");
+          if (!cur.some((s) => s.id === row.id)) cur.push(hit);
+          setSelection(cur);
+        } else setSelection([hit]);
+        selectShot(row.id, true);
+        setSelection(selectionList());
+        renderInspector();
+        renderShotList();
+      });
       virt.appendChild(el);
     }
   }
@@ -2534,6 +2938,12 @@
     $("chk-hits").addEventListener("change", () => {
       state.hits = $("chk-hits").checked;
     });
+    $("chk-follow").addEventListener("change", () => {
+      state.follow = $("chk-follow").checked;
+    });
+    $("btn-play").title = "Play / pause (Space)";
+    $("btn-save").title = "Save edits (Ctrl+S)";
+    $("btn-loop").title = "Toggle loop (L)";
     $("btn-loop").addEventListener("click", toggleLoop);
     $("loop-beat").addEventListener("click", () => loopPreset("beat"));
     $("loop-bar").addEventListener("click", () => loopPreset("bar"));
@@ -2668,27 +3078,76 @@
         return;
       }
       if (hit.kind === "seek") {
-        seek(hit.t);
-        if (e.shiftKey) {
-          if (!state.loop) state.loop = [hit.t, hit.t];
-          else state.loop[1] = hit.t;
-        }
+        state.marquee = {
+          x0: x,
+          y0: y * (lanes.height / rect.height),
+          x1: x,
+          y1: y * (lanes.height / rect.height),
+          shift: e.shiftKey,
+          toggle: e.ctrlKey || e.metaKey,
+          t: hit.t,
+          moved: false,
+        };
         return;
       }
-      state.selected = hit;
-      state.drag = { hit, startX: x, orig: clone(hit.item) };
+      if ((e.ctrlKey || e.metaKey) && hit.id) {
+        const cur = selectionList().slice();
+        const idx = cur.findIndex((s) => s.id === hit.id);
+        if (idx >= 0) cur.splice(idx, 1);
+        else cur.push(hit);
+        setSelection(cur);
+        renderInspector();
+        draw();
+        return;
+      }
+      if (e.shiftKey && hit.id) {
+        const cur = selectionList().slice();
+        if (!cur.some((s) => s.id === hit.id)) cur.push(hit);
+        setSelection(cur);
+      } else if (!isSel(hit.id)) {
+        setSelection([hit]);
+      }
+      const group = selectionList();
+      state.drag = {
+        hit,
+        startX: x,
+        orig: clone(hit.item),
+        group: group.map((s) => ({ kind: s.kind, id: s.id, item: s.item, t: markTime(s.item), start: s.item.start, end: s.item.end })),
+      };
       seek(hit.item.t != null ? hit.item.t : hit.item.start);
       renderInspector();
       draw();
       renderShotList();
     });
     window.addEventListener("mousemove", (e) => {
+      if (state.marquee) {
+        const rect = lanes.getBoundingClientRect();
+        state.marquee.x1 = e.clientX - rect.left;
+        state.marquee.y1 = (e.clientY - rect.top) * (lanes.height / rect.height);
+        if (Math.abs(state.marquee.x1 - state.marquee.x0) > 3 || Math.abs(state.marquee.y1 - state.marquee.y0) > 3) state.marquee.moved = true;
+        draw();
+        return;
+      }
       if (!state.drag) return;
       const rect = lanes.getBoundingClientRect();
       const x = e.clientX - rect.left;
       let t = tOf(x);
-      if (!e.shiftKey) t = snapTime(t);
+      if (!e.altKey) t = snapTime(t);
       const hit = state.drag.hit;
+      const origin = state.drag.orig.t != null ? state.drag.orig.t : state.drag.orig.start;
+      const delta = t - (e.altKey ? tOf(state.drag.startX) : snapTime(tOf(state.drag.startX)));
+      if (state.drag.group && state.drag.group.length > 1 && !hit.edge) {
+        state.drag.group.forEach((g) => {
+          if (g.item.t != null) g.item.t = Math.max(0, g.t + delta);
+          else if (g.item.start != null) {
+            const dur = (g.end || g.start) - g.start;
+            g.item.start = Math.max(0, g.start + delta);
+            if (g.item.end != null) g.item.end = g.item.start + dur;
+          }
+        });
+        draw();
+        return;
+      }
       if (hit.kind === "event") hit.item.t = t;
       else if (hit.edge === "start") hit.item.start = t;
       else if (hit.edge === "end") hit.item.end = t;
@@ -2700,10 +3159,71 @@
       draw();
     });
     window.addEventListener("mouseup", () => {
+      if (state.marquee) {
+        const box = state.marquee;
+        state.marquee = null;
+        if (!box.moved) {
+          clearSelection();
+          seek(box.t);
+          renderInspector();
+          draw();
+          return;
+        }
+        const found = marksInMarquee(box.x0, box.y0, box.x1, box.y1);
+        if (box.toggle) {
+          const cur = selectionList().slice();
+          found.forEach((m) => {
+            const idx = cur.findIndex((s) => s.id === m.id);
+            if (idx >= 0) cur.splice(idx, 1);
+            else cur.push(m);
+          });
+          setSelection(cur);
+        } else if (box.shift) {
+          const cur = selectionList().slice();
+          found.forEach((m) => {
+            if (!cur.some((s) => s.id === m.id)) cur.push(m);
+          });
+          setSelection(cur);
+        } else setSelection(found);
+        renderInspector();
+        draw();
+        renderShotList();
+        refreshCount(selectionList().length + " selected");
+        return;
+      }
       if (!state.drag) return;
       const hit = state.drag.hit;
       const orig = state.drag.orig;
+      const group = state.drag.group || [];
       state.drag = null;
+      if (group.length > 1) {
+        const moved = group.some((g) => (g.item.t != null && g.item.t !== g.t) || (g.item.start != null && g.item.start !== g.start));
+        if (!moved) return;
+        pushUndo();
+        group.forEach((g) => {
+          if (g.item.t != null && g.item.t !== g.t) {
+            if (g.kind === "event") state.edits.ops.push({ op: "modify", kind: "event", id: g.id, fields: { t: g.item.t }, base: { t: g.t } });
+            else if (g.kind === "bookmark") {
+              const m = state.edits.bookmarks.find((b) => b.id === g.id);
+              if (m) m.t = g.item.t;
+            } else if (g.kind === "note") {
+              const m = state.edits.notes.find((b) => b.id === g.id);
+              if (m) m.t = g.item.t;
+            }
+          } else if (g.item.start != null && g.item.start !== g.start) {
+            const fields = { start: g.item.start, end: g.item.end };
+            if (g.kind === "shot") state.edits.storyboard_ops.push({ op: "modify", id: g.id, fields, base: { start: g.start, end: g.end } });
+            else state.edits.ops.push({ op: "modify", kind: g.kind, id: g.id, fields, base: { start: g.start, end: g.end } });
+          }
+        });
+        markDirty();
+        applyView();
+        refreshSelectionItems();
+        draw();
+        renderInspector();
+        refreshCount("Moved " + group.length);
+        return;
+      }
       if (hit.kind === "event" && hit.item.t !== orig.t) commitField(hit, "t", String(hit.item.t));
       else if ((hit.kind === "lyric_line" || hit.kind === "lyric_word" || hit.kind === "section" || hit.kind === "shot") && (hit.item.start !== orig.start || hit.item.end !== orig.end)) {
         if (hit.item.start !== orig.start) commitField(hit, "start", String(hit.item.start));
@@ -2763,6 +3283,24 @@
     });
     lanes.addEventListener("mouseleave", () => {
       $("spec-hover").hidden = true;
+    });
+    lanes.addEventListener("mousemove", (e) => {
+      if (state.drag || state.marquee) return;
+      const rect = lanes.getBoundingClientRect();
+      const hit = hitTest(e.clientX - rect.left, (e.clientY - rect.top) * (lanes.height / rect.height));
+      if (hit.edge === "start" || hit.edge === "end") lanes.style.cursor = "ew-resize";
+      else if (hit.kind && hit.kind !== "seek") lanes.style.cursor = "move";
+      else lanes.style.cursor = "crosshair";
+    });
+    lanes.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const rect = lanes.getBoundingClientRect();
+      const hit = hitTest(e.clientX - rect.left, (e.clientY - rect.top) * (lanes.height / rect.height));
+      if (hit.kind && hit.kind !== "seek" && !isSel(hit.id)) setSelection([hit]);
+      showContextMenu(e.clientX, e.clientY);
+    });
+    window.addEventListener("mousedown", (e) => {
+      if ($("ctx-menu") && !$("ctx-menu").contains(e.target)) $("ctx-menu").hidden = true;
     });
 
     window.addEventListener("keydown", (e) => {
@@ -2843,7 +3381,25 @@
       else if (e.key === "m") addNote();
       else if (e.key === "[") seek(Math.max(0, state.time - 1));
       else if (e.key === "]") seek(state.time + 1);
-      else if (e.key === "Delete" || e.key === "Backspace") {
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        selectAllActive();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        copySelection(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+        e.preventDefault();
+        copySelection(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        pasteSelection();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        copySelection(false);
+        pasteSelection();
+      } else if (e.key === "Q" && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        quantizeSelection();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
         if (tag !== "INPUT" && tag !== "TEXTAREA") deleteSelected();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();

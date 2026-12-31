@@ -54,3 +54,7 @@ This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.jso
 Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. Wheel scrolls lanes. `Alt+wheel` pans the timeline. `Ctrl+wheel` or pinch zooms. `Shift+1..5` snap. `A` drops a snapped event at the playhead, including while playing. `I` / `O` set loop in and out on the beat. `L` toggles the loop. Drag the ruler to set a beat-snapped loop. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene. `Alt+1`..`Alt+9` switch layer tabs, `Alt+0` shows All. Palette keys are listed on the buttons. `A` adds the selected palette type at the playhead.
 
 Add event, bookmark, note, and shot use the current playhead, snapped.
+
+Drag empty lane space to marquee-select marks on the rows the rectangle covers. Shift-drag adds, Ctrl-drag toggles, and a click on empty space clears the selection. `Ctrl+A` selects the active layer, or the loop when a loop is on. `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy, cut, and paste at the snapped playhead. `Ctrl+D` duplicates. `Shift+Q` quantizes the selection. Right-click opens the same actions. Follow keeps the playhead in view during playback.
+
+Interaction notes from other editors are in `UX-RESEARCH.md`.
