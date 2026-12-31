@@ -127,6 +127,25 @@ def main() -> None:
             fail("moved kick lost its stable id")
         if sum(1 for e in merged.get("events") or [] if e.get("id") == "ev:kick:0.000:2") != 1:
             fail("moved kick disappeared or was duplicated")
+        edits["ops"].append(
+            {
+                "op": "add",
+                "kind": "section",
+                "id": "sec:human-1",
+                "data": {"id": "sec:human-1", "start": 7.0, "end": 8.0, "label": "outro", "energy_level": "calm"},
+            }
+        )
+        edits["beat_ops"] = [{"op": "add", "kind": "downbeat", "t": 7.5}]
+        with open(os.path.join(tmp, "edits.json"), "w", encoding="utf-8") as f:
+            json.dump(edits, f)
+        proc = run([sys.executable, APPLY, tmp])
+        if proc.returncode != 0:
+            fail(proc.stderr or proc.stdout)
+        merged = json.load(open(os.path.join(tmp, "audio-map.merged.json"), encoding="utf-8"))
+        if not any(s.get("id") == "sec:human-1" for s in merged.get("sections") or []):
+            fail("added section missing from merged map")
+        if not any(abs(float(t) - 7.5) < 1e-6 for t in merged.get("downbeats") or []):
+            fail("added downbeat missing from merged map")
         if "ev:hat:0.500:4" in ids:
             fail("false positive hat still in merged events")
         board = json.load(open(os.path.join(tmp, "storyboard.merged.json"), encoding="utf-8"))

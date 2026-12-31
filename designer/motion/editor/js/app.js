@@ -40,6 +40,9 @@
   const state = {
     mode: location.protocol === "file:" ? "local" : "server",
     tab: "music",
+    layerTab: "all",
+    paletteType: "kick",
+    sectionEnergy: "mid",
     projectId: "",
     files: {},
     blobs: {},
@@ -89,7 +92,120 @@
   const audio = $("audio");
   const preview = $("preview");
   const lanes = $("lanes");
+  const pins = $("pins");
   const ruler = $("ruler");
+
+  const LAYER_TABS = [
+    ["all", "All"],
+    ["beats", "Beats"],
+    ["sections", "Sections"],
+    ["lyrics", "Lyrics"],
+    ["drums", "Drums"],
+    ["fills", "Fills"],
+    ["gaps", "Gaps"],
+    ["chart", "Chart"],
+    ["chops", "Chops"],
+    ["marks", "Marks"],
+  ];
+
+  const TYPE_DEFAULTS = {
+    kick: { stem: "drums", tier: 2 },
+    snare: { stem: "drums", tier: 2 },
+    hat: { stem: "drums", tier: 1 },
+    tom: { stem: "drums", tier: 2 },
+    crash: { stem: "drums", tier: 3 },
+    hit: { stem: "drums", tier: 2 },
+    fill_hit: { stem: "drums", tier: 3 },
+    burst: { stem: "drums", tier: 3 },
+    fill_release: { stem: "drums", tier: 4 },
+    gap: { stem: "mix", tier: 0 },
+    dropout: { stem: "mix", tier: 0 },
+    vocal_chop: { stem: "vocals", tier: 3 },
+    untranscribed_vocal: { stem: "vocals", tier: 4 },
+    chart_note: { stem: "chart", tier: 2 },
+    chart_kiai: { stem: "chart", tier: 4 },
+    chart_stream: { stem: "chart", tier: 2 },
+  };
+
+  const LAYER_TYPES = {
+    drums: ["kick", "snare", "hat", "tom", "crash", "hit"],
+    fills: ["fill_hit", "burst", "fill_release"],
+    gaps: ["gap", "dropout", "fill_release"],
+    chart: ["chart_note", "chart_kiai", "chart_stream"],
+    chops: ["vocal_chop", "untranscribed_vocal"],
+  };
+
+  const LAYER_STEMS = {
+    drums: ["drums"],
+    fills: ["drums", "mix"],
+    gaps: ["mix", "drums"],
+    chart: ["chart"],
+    chops: ["vocals"],
+  };
+
+  const PALETTES = {
+    all: [
+      ["kick", "Kick", "q"],
+      ["snare", "Snare", "w"],
+      ["section", "Section", "e"],
+      ["bookmark", "Bookmark", "r"],
+    ],
+    beats: [
+      ["beat", "Beat", "q"],
+      ["downbeat", "Downbeat", "w"],
+      ["tempo", "Tempo / offset", "e"],
+    ],
+    sections: [
+      ["intro", "Intro", "q"],
+      ["verse", "Verse", "w"],
+      ["pre-chorus", "Pre-chorus", "e"],
+      ["chorus", "Chorus", "r"],
+      ["build-up", "Build-up", "t"],
+      ["drop", "Drop", "y"],
+      ["bridge", "Bridge", "u"],
+      ["breakdown", "Breakdown", "p"],
+      ["outro", "Outro", ";"],
+      ["calm", "Calm", "z"],
+      ["mid", "Mid", "x"],
+      ["peak", "Peak", "c"],
+    ],
+    lyrics: [
+      ["split", "Split line", "q"],
+      ["merge", "Merge line", "w"],
+      ["word", "Add word", "e"],
+      ["retime", "Retime", "r"],
+    ],
+    drums: [
+      ["kick", "Kick", "q"],
+      ["snare", "Snare", "w"],
+      ["hat", "Hat", "e"],
+      ["tom", "Tom", "r"],
+      ["crash", "Cymbal", "t"],
+      ["hit", "Hit", "y"],
+    ],
+    fills: [
+      ["fill_hit", "Fill", "q"],
+      ["burst", "Burst", "w"],
+      ["fill_release", "Release", "e"],
+    ],
+    gaps: [
+      ["gap", "Gap", "q"],
+      ["fill_release", "Release", "w"],
+    ],
+    chart: [
+      ["chart_note", "Chart note", "q"],
+      ["chart_kiai", "Kiai", "w"],
+      ["chart_stream", "Stream", "e"],
+    ],
+    chops: [
+      ["vocal_chop", "Chop", "q"],
+      ["untranscribed_vocal", "Untranscribed", "w"],
+    ],
+    marks: [
+      ["bookmark", "Bookmark", "q"],
+      ["note", "Note", "w"],
+    ],
+  };
 
   function emptyEdits() {
     return {
@@ -102,6 +218,7 @@
       notes: [],
       scene_notes: [],
       storyboard_ops: [],
+      beat_ops: [],
     };
   }
 
@@ -198,9 +315,29 @@
     let lyrics = clone(amap.lyrics);
     if (Array.isArray(state.edits.lyrics)) lyrics = clone(state.edits.lyrics);
     (state.edits.ops || []).forEach((op) => {
+      if (op.kind === "lyric_line" && op.op === "add") {
+        const data = Object.assign({}, op.data || {});
+        data.id = data.id || op.id;
+        if (!lyrics.find((l) => l.id === data.id)) lyrics.push(data);
+        return;
+      }
+      if (op.kind === "lyric_line" && op.op === "remove") {
+        lyrics = lyrics.filter((l) => l.id !== op.id);
+        return;
+      }
       if (op.kind === "lyric_line") {
         const line = lyrics.find((l) => l.id === op.id);
         if (line && op.fields) Object.assign(line, op.fields);
+      }
+      if (op.kind === "lyric_word" && op.op === "add") {
+        const line = lyrics.find((l) => l.id === (op.data && op.data.line_id));
+        if (line) {
+          line.words = line.words || [];
+          const data = Object.assign({}, op.data || {});
+          data.id = data.id || op.id;
+          if (!line.words.find((w) => w.id === data.id)) line.words.push(data);
+        }
+        return;
       }
       if (op.kind === "lyric_word") {
         lyrics.forEach((line) => {
@@ -209,14 +346,44 @@
         });
       }
     });
+    lyrics.sort((a, b) => a.start - b.start);
     let sections = clone(amap.sections);
     if (Array.isArray(state.edits.sections)) sections = clone(state.edits.sections);
     (state.edits.ops || []).forEach((op) => {
-      if (op.kind === "section") {
-        const sec = sections.find((s) => s.id === op.id);
-        if (sec && op.fields) Object.assign(sec, op.fields);
+      if (op.kind !== "section") return;
+      if (op.op === "add") {
+        const data = Object.assign({}, op.data || {});
+        data.id = data.id || op.id;
+        if (!sections.find((s) => s.id === data.id)) sections.push(data);
+        return;
       }
+      if (op.op === "remove") {
+        sections = sections.filter((s) => s.id !== op.id);
+        return;
+      }
+      const sec = sections.find((s) => s.id === op.id);
+      if (sec && op.fields) Object.assign(sec, op.fields);
     });
+    sections.sort((a, b) => a.start - b.start);
+    let beatTimes = (amap.beats || []).slice();
+    let downTimes = (amap.downbeats || []).slice();
+    const timing = state.edits.timing || {};
+    const offset = Number(timing.offset_s || 0);
+    if (offset) {
+      beatTimes = beatTimes.map((t) => Number(t) + offset);
+      downTimes = downTimes.map((t) => Number(t) + offset);
+    }
+    (state.edits.beat_ops || []).forEach((op) => {
+      const t = Number(op.t);
+      if (op.kind === "downbeat") {
+        if (op.op === "remove") downTimes = downTimes.filter((x) => Math.abs(x - t) > 0.001);
+        else if (!downTimes.some((x) => Math.abs(x - t) < 0.001)) downTimes.push(t);
+        if (op.op !== "remove" && !beatTimes.some((x) => Math.abs(x - t) < 0.001)) beatTimes.push(t);
+      } else if (op.op === "remove") beatTimes = beatTimes.filter((x) => Math.abs(x - t) > 0.001);
+      else if (!beatTimes.some((x) => Math.abs(x - t) < 0.001)) beatTimes.push(t);
+    });
+    beatTimes.sort((a, b) => a - b);
+    downTimes.sort((a, b) => a - b);
     const shots = assignShots(state.storyboard).shots.slice();
     const shotBy = {};
     shots.forEach((s) => {
@@ -241,6 +408,8 @@
       bookmarks: state.edits.bookmarks || [],
       notes: state.edits.notes || [],
       sceneNotes: state.edits.scene_notes || [],
+      beats: beatTimes,
+      downbeats: downTimes,
     };
     state.view.events.sort((a, b) => a.t - b.t);
     state.view.shots.sort((a, b) => a.start - b.start);
@@ -257,7 +426,30 @@
   }
 
   function beats() {
+    if (state.view && state.view.beats) return state.view.beats;
     return (state.amap && state.amap.beats) || [];
+  }
+
+  function layerOfType(typ) {
+    const t = String(typ || "");
+    if (LAYER_TYPES.drums.indexOf(t) >= 0 || t === "tom" || t === "crash") return "drums";
+    if (t === "fill_hit" || t === "burst") return "fills";
+    if (t === "gap" || t === "gap_shot" || t === "dropout" || t === "fill_release") return "gaps";
+    if (t.indexOf("chart") === 0) return "chart";
+    if (t === "vocal_chop" || t === "untranscribed_vocal") return "chops";
+    if (t === "lyric") return "lyrics";
+    if (t === "section" || t === "drop") return "sections";
+    if (t === "beat" || t === "downbeat") return "beats";
+    return "drums";
+  }
+
+  function eventCount() {
+    return ((state.view && state.view.events) || []).length;
+  }
+
+  function refreshCount(prefix) {
+    const n = eventCount();
+    setStatus((prefix ? prefix + " · " : "") + n + " events");
   }
 
   function snapTime(t) {
@@ -461,44 +653,62 @@
     draw();
     renderInspector();
     renderShotList();
-    setStatus("Loaded " + ((state.view && state.view.events.length) || 0) + " events");
+    restoreLayerTab();
+    refreshCount("Loaded");
     state.dirty = false;
     $("dirty").textContent = "";
   }
 
+  function pinnedLanes() {
+    const rows = [];
+    if (state.filters.waveform) rows.push({ id: "waveform", h: LANE_H.waveform, label: "Wave" });
+    if (state.tab === "scene") return rows;
+    if (state.filters.spectrum) rows.push({ id: "spectrum", h: 72, label: "Spectrum", track: "master" });
+    if (state.filters.stems) {
+      Object.keys(state.stemPeaks).forEach((name) => {
+        rows.push({ id: "stem:" + name, h: LANE_H.stem, label: name.split("/").pop() });
+        if (state.filters.spectrum) rows.push({ id: "spectrum:" + name, h: 48, label: name.split("/").pop() + " Hz", track: name });
+      });
+    }
+    return rows;
+  }
+
   function visibleLanes() {
     const rows = [];
-    if (state.tab === "scene") {
-      if (state.filters.waveform) rows.push({ id: "waveform", h: LANE_H.waveform, label: "Wave" });
-      if (state.filters.shots) rows.push({ id: "shots", h: LANE_H.shots, label: "Shots" });
+    const tab = state.tab === "scene" ? "scene" : state.layerTab;
+    if (tab === "scene") {
+      if (state.filters.shots) rows.push({ id: "shots", h: 56, label: "Shots" });
       if (state.filters.sections) rows.push({ id: "sections", h: LANE_H.sections, label: "Sections" });
       if (state.filters.lyrics) rows.push({ id: "lyrics", h: LANE_H.lyrics, label: "Lyrics" });
       if (state.filters.bookmarks) rows.push({ id: "bookmarks", h: LANE_H.bookmarks, label: "Marks" });
       if (state.filters.notes) rows.push({ id: "notes", h: LANE_H.notes, label: "Notes" });
       return rows;
     }
-    if (state.filters.waveform) rows.push({ id: "waveform", h: LANE_H.waveform, label: "Wave" });
-    if (state.filters.spectrum) rows.push({ id: "spectrum", h: LANE_H.spectrum, label: "Spectrum", track: "master" });
-    if (state.filters.stems) {
-      Object.keys(state.stemPeaks).forEach((name) => {
-        rows.push({ id: "stem:" + name, h: LANE_H.stem, label: name.split("/").pop() });
-        if (state.filters.spectrum) rows.push({ id: "spectrum:" + name, h: 64, label: name.split("/").pop() + " Hz", track: name });
-      });
+    const tall = tab !== "all";
+    const show = (id) => tab === "all" || tab === id || (id === "bookmarks" && tab === "marks") || (id === "notes" && tab === "marks");
+    if (show("beats") && (tab !== "all" || state.filters.beats)) {
+      rows.push({ id: "beats", h: tall ? 64 : LANE_H.beats, label: "Beats" });
+      if (tall) rows.push({ id: "downbeats", h: 36, label: "Downbeats" });
     }
-    if (state.filters.beats) rows.push({ id: "beats", h: LANE_H.beats, label: "Beats" });
-    if (state.filters.sections) rows.push({ id: "sections", h: LANE_H.sections, label: "Sections" });
-    if (state.filters.lyrics) {
-      rows.push({ id: "lyrics", h: LANE_H.lyrics, label: "Lines" });
-      rows.push({ id: "words", h: LANE_H.words, label: "Words" });
+    if (show("sections") && (tab !== "all" || state.filters.sections)) rows.push({ id: "sections", h: tall ? 72 : LANE_H.sections, label: "Sections" });
+    if (show("lyrics") && (tab !== "all" || state.filters.lyrics)) {
+      rows.push({ id: "lyrics", h: tall ? 56 : LANE_H.lyrics, label: "Lines" });
+      rows.push({ id: "words", h: tall ? 48 : LANE_H.words, label: "Words" });
     }
-    if (state.filters.drums) rows.push({ id: "drums", h: LANE_H.drums, label: "Drums" });
-    if (state.filters.fills) rows.push({ id: "fills", h: LANE_H.fills, label: "Fills" });
-    if (state.filters.gaps) rows.push({ id: "gaps", h: LANE_H.gaps, label: "Gaps" });
-    if (state.filters.chart) rows.push({ id: "chart", h: LANE_H.chart, label: "Chart" });
-    if (state.filters.chops) rows.push({ id: "chops", h: LANE_H.chops, label: "Chops" });
-    if (state.filters.bookmarks) rows.push({ id: "bookmarks", h: LANE_H.bookmarks, label: "Marks" });
-    if (state.filters.notes) rows.push({ id: "notes", h: LANE_H.notes, label: "Notes" });
-    if (state.filters.shots) rows.push({ id: "shots", h: LANE_H.shots, label: "Shots" });
+    if (show("drums") && (tab !== "all" || state.filters.drums)) {
+      if (tall) {
+        [["kick", "Kick"], ["snare", "Snare"], ["hat", "Hat"], ["tom", "Tom"], ["crash", "Cymbal"], ["other", "Other"]].forEach((pair) => {
+          rows.push({ id: "drum:" + pair[0], h: 32, label: pair[1] });
+        });
+      } else rows.push({ id: "drums", h: LANE_H.drums, label: "Drums" });
+    }
+    if (show("fills") && (tab !== "all" || state.filters.fills)) rows.push({ id: "fills", h: tall ? 64 : LANE_H.fills, label: "Fills" });
+    if (show("gaps") && (tab !== "all" || state.filters.gaps)) rows.push({ id: "gaps", h: tall ? 56 : LANE_H.gaps, label: "Gaps" });
+    if (show("chart") && (tab !== "all" || state.filters.chart)) rows.push({ id: "chart", h: tall ? 56 : LANE_H.chart, label: "Chart" });
+    if (show("chops") && (tab !== "all" || state.filters.chops)) rows.push({ id: "chops", h: tall ? 56 : LANE_H.chops, label: "Chops" });
+    if (show("bookmarks") && (tab !== "all" || state.filters.bookmarks)) rows.push({ id: "bookmarks", h: tall ? 40 : LANE_H.bookmarks, label: "Marks" });
+    if (show("notes") && (tab !== "all" || state.filters.notes)) rows.push({ id: "notes", h: tall ? 40 : LANE_H.notes, label: "Notes" });
+    if (tab === "all" && state.filters.shots) rows.push({ id: "shots", h: LANE_H.shots, label: "Shots" });
     return rows;
   }
 
@@ -552,19 +762,62 @@
     state.spec.draw(ctx, track, y, h - 1, width, state.scrollSec, state.pxPerSec, specOpts(), LABEL_W);
   }
 
+  function paintRows(canvas, rows) {
+    const width = canvas.width;
+    const height = rows.reduce((s, r) => s + r.h, 0) + 4;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#100e0c";
+    ctx.fillRect(0, 0, width, height);
+    if (!state.view) return;
+    let y = 0;
+    rows.forEach((row) => {
+      ctx.fillStyle = "#161410";
+      ctx.fillRect(0, y, width, row.h - 1);
+      ctx.fillStyle = "#1c1a17";
+      ctx.fillRect(0, y, LABEL_W, row.h - 1);
+      ctx.fillStyle = "#d8d0c4";
+      ctx.font = "11px Source Sans 3, sans-serif";
+      ctx.fillText(row.label, 8, y + Math.min(16, row.h - 6));
+      if (row.id === "waveform") drawWave(ctx, state.samples, y, row.h, "#9aab90");
+      else if (row.id === "spectrum" || row.id.startsWith("spectrum:")) drawSpectrum(ctx, row.track || "master", y, row.h);
+      else if (row.id.startsWith("stem:")) drawWave(ctx, state.stemSamples[row.id.slice(5)], y, row.h, "#8aa0aa");
+      else if (row.id === "beats") drawBeats(ctx, y, row.h, false);
+      else if (row.id === "downbeats") drawBeats(ctx, y, row.h, true);
+      else if (row.id === "sections") drawSections(ctx, y, row.h);
+      else if (row.id === "lyrics") drawLyrics(ctx, y, row.h, false);
+      else if (row.id === "words") drawLyrics(ctx, y, row.h, true);
+      else if (row.id === "drums") drawEvents(ctx, y, row.h, ["kick", "snare", "hat", "crash", "tom", "hit"]);
+      else if (row.id.indexOf("drum:") === 0) drawDrumRow(ctx, y, row.h, row.id.slice(5));
+      else if (row.id === "fills") drawFills(ctx, y, row.h);
+      else if (row.id === "gaps") drawEvents(ctx, y, row.h, ["gap", "gap_shot", "fill_release", "dropout"]);
+      else if (row.id === "chart") drawEvents(ctx, y, row.h, null, "chart");
+      else if (row.id === "chops") drawEvents(ctx, y, row.h, ["untranscribed_vocal", "vocal_chop"]);
+      else if (row.id === "bookmarks") drawMarks(ctx, y, row.h, state.view.bookmarks, "#4a9ec4");
+      else if (row.id === "notes") drawMarks(ctx, y, row.h, state.view.notes, "#d4a24a");
+      else if (row.id === "shots") drawShots(ctx, y, row.h);
+      y += row.h;
+    });
+    const px = xOf(state.time);
+    ctx.strokeStyle = "#ece6da";
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, height);
+    ctx.stroke();
+    if (state.loop) {
+      ctx.fillStyle = "rgba(208,106,58,0.12)";
+      ctx.fillRect(xOf(state.loop[0]), 0, (state.loop[1] - state.loop[0]) * state.pxPerSec, height);
+    }
+  }
+
   function draw() {
     const wrap = $("lane-scroll");
     const width = Math.max(320, wrap.clientWidth);
-    const rows = visibleLanes();
-    const height = rows.reduce((s, r) => s + r.h, 0) + 4;
     lanes.width = width;
-    lanes.height = height;
+    if (pins) pins.width = width;
     ruler.width = width;
     ruler.height = 28;
-    const ctx = lanes.getContext("2d");
     const rctx = ruler.getContext("2d");
-    ctx.fillStyle = "#100e0c";
-    ctx.fillRect(0, 0, width, height);
     rctx.fillStyle = "#1c1a17";
     rctx.fillRect(0, 0, width, 28);
     rctx.fillStyle = "#a39a8c";
@@ -583,48 +836,14 @@
       rctx.fillRect(xOf(state.loop[0]), 0, 2, 28);
       rctx.fillRect(xOf(state.loop[1]), 0, 2, 28);
     }
-    if (!state.view) return;
-    let y = 0;
-    rows.forEach((row) => {
-      ctx.fillStyle = "#161410";
-      ctx.fillRect(0, y, width, row.h - 1);
-      ctx.fillStyle = "#1c1a17";
-      ctx.fillRect(0, y, LABEL_W, row.h - 1);
-      ctx.fillStyle = "#d8d0c4";
-      ctx.font = "11px Source Sans 3, sans-serif";
-      ctx.fillText(row.label, 8, y + Math.min(16, row.h - 6));
-      if (row.id === "waveform") drawWave(ctx, state.samples, y, row.h, "#9aab90");
-      else if (row.id === "spectrum" || row.id.startsWith("spectrum:")) drawSpectrum(ctx, row.track || "master", y, row.h);
-      else if (row.id.startsWith("stem:")) drawWave(ctx, state.stemSamples[row.id.slice(5)], y, row.h, "#8aa0aa");
-      else if (row.id === "beats") drawBeats(ctx, y, row.h);
-      else if (row.id === "sections") drawSections(ctx, y, row.h);
-      else if (row.id === "lyrics") drawLyrics(ctx, y, row.h, false);
-      else if (row.id === "words") drawLyrics(ctx, y, row.h, true);
-      else if (row.id === "drums") drawEvents(ctx, y, row.h, ["kick", "snare", "hat", "crash", "tom"]);
-      else if (row.id === "fills") drawFills(ctx, y, row.h);
-      else if (row.id === "gaps") drawEvents(ctx, y, row.h, ["gap", "gap_shot", "fill_release", "dropout"]);
-      else if (row.id === "chart") drawEvents(ctx, y, row.h, null, "chart");
-      else if (row.id === "chops") drawEvents(ctx, y, row.h, ["untranscribed_vocal", "vocal_chop"]);
-      else if (row.id === "bookmarks") drawMarks(ctx, y, row.h, state.view.bookmarks, "#4a9ec4");
-      else if (row.id === "notes") drawMarks(ctx, y, row.h, state.view.notes, "#d4a24a");
-      else if (row.id === "shots") drawShots(ctx, y, row.h);
-      y += row.h;
-    });
+    if (pins) paintRows(pins, pinnedLanes());
+    paintRows(lanes, visibleLanes());
     const px = xOf(state.time);
-    ctx.strokeStyle = "#ece6da";
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, height);
-    ctx.stroke();
     rctx.strokeStyle = "#ece6da";
     rctx.beginPath();
     rctx.moveTo(px, 0);
     rctx.lineTo(px, 28);
     rctx.stroke();
-    if (state.loop) {
-      ctx.fillStyle = "rgba(208,106,58,0.12)";
-      ctx.fillRect(xOf(state.loop[0]), 0, (state.loop[1] - state.loop[0]) * state.pxPerSec, height);
-    }
     drawOverview();
   }
 
@@ -801,12 +1020,31 @@
     }
   }
 
-  function drawBeats(ctx, y, h) {
-    const downs = new Set((state.amap.downbeats || []).map((t) => Number(t).toFixed(3)));
-    (state.amap.beats || []).forEach((t) => {
+  function drawBeats(ctx, y, h, downsOnly) {
+    const downList = (state.view && state.view.downbeats) || (state.amap && state.amap.downbeats) || [];
+    const downs = new Set(downList.map((t) => Number(t).toFixed(3)));
+    const times = downsOnly ? downList : beats();
+    times.forEach((t) => {
       const x = xOf(t);
-      ctx.fillStyle = downs.has(Number(t).toFixed(3)) ? "#ece6da" : "#cfc6b4";
-      ctx.fillRect(x, y + 4, downs.has(Number(t).toFixed(3)) ? 2 : 1, h - 8);
+      const down = downs.has(Number(t).toFixed(3));
+      if (downsOnly && !down) return;
+      ctx.fillStyle = down ? "#ece6da" : "#cfc6b4";
+      ctx.fillRect(x, y + 4, down ? 2 : 1, h - 8);
+    });
+  }
+
+  function drawDrumRow(ctx, y, h, kind) {
+    const known = ["kick", "snare", "hat", "tom", "crash"];
+    (state.view.events || []).forEach((ev) => {
+      const typ = ev.type || "";
+      if (kind === "other") {
+        if (known.indexOf(typ) >= 0) return;
+        if (layerOfType(typ) !== "drums") return;
+      } else if (typ !== kind) return;
+      const x = xOf(ev.t);
+      const sel = state.selected && state.selected.id === ev.id;
+      ctx.fillStyle = ev.flag === "miss" ? "#c45c4a" : eventColor(ev);
+      ctx.fillRect(x - (sel ? 3 : 2), y + 6, sel ? 6 : 4, h - 12);
     });
   }
 
@@ -900,12 +1138,23 @@
       ctx.fillStyle = active ? "#8aaa5a" : "#5a7040";
       ctx.fillRect(x, y + 6, w, h - 12);
       ctx.fillStyle = "#141210";
-      ctx.fillText((shot.id || "") + " " + (shot.intent || shot.layout || ""), x + 4, y + 22);
+      const label = (shot.id || "") + " " + (shot.intent || shot.layout || "");
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y + 6, w, h - 12);
+      ctx.clip();
+      let shown = label;
+      if (ctx.measureText(shown).width > w - 8) {
+        while (shown.length > 1 && ctx.measureText(shown + "…").width > w - 8) shown = shown.slice(0, -1);
+        shown += "…";
+      }
+      ctx.fillText(shown, x + 4, y + 22);
+      ctx.restore();
     });
   }
 
-  function hitTest(x, y) {
-    const rows = visibleLanes();
+  function hitTest(x, y, rows) {
+    rows = rows || visibleLanes();
     let top = 0;
     const t = tOf(x);
     for (const row of rows) {
@@ -943,16 +1192,25 @@
       const sec = (state.view.sections || []).find((s) => t >= s.start && t <= s.end);
       if (sec) return { kind: "section", id: sec.id, item: sec };
     }
+    if (row.id === "beats" || row.id === "downbeats") {
+      const times = row.id === "downbeats" ? ((state.view && state.view.downbeats) || []) : beats();
+      const hit = times.find((bt) => Math.abs(bt - t) < tol);
+      if (hit != null) return { kind: "beat", id: "beat:" + Number(hit).toFixed(3), item: { t: hit }, down: row.id === "downbeats" };
+    }
     const types = {
-      drums: ["kick", "snare", "hat", "crash", "tom"],
-      fills: ["fill_hit", "fill_release"],
+      drums: ["kick", "snare", "hat", "crash", "tom", "hit"],
+      fills: ["fill_hit", "burst", "fill_release"],
       gaps: ["gap", "gap_shot", "fill_release", "dropout"],
       chops: ["untranscribed_vocal", "vocal_chop"],
     };
     let pool = state.view.events || [];
-    if (types[row.id]) pool = pool.filter((e) => types[row.id].indexOf(e.type) >= 0);
+    if (row.id.indexOf("drum:") === 0) {
+      const kind = row.id.slice(5);
+      const known = ["kick", "snare", "hat", "tom", "crash"];
+      pool = pool.filter((e) => (kind === "other" ? known.indexOf(e.type) < 0 && layerOfType(e.type) === "drums" : e.type === kind));
+    } else if (types[row.id]) pool = pool.filter((e) => types[row.id].indexOf(e.type) >= 0);
     if (row.id === "chart") pool = pool.filter((e) => String(e.type || "").indexOf("chart") === 0);
-    if (["drums", "fills", "gaps", "chart", "chops"].indexOf(row.id) >= 0) {
+    if (["drums", "fills", "gaps", "chart", "chops"].indexOf(row.id) >= 0 || row.id.indexOf("drum:") === 0) {
       let best = null;
       let bestD = tol;
       pool.forEach((ev) => {
@@ -992,11 +1250,13 @@
     const item = sel.item;
     const fields = [];
     if (sel.kind === "event") {
-      fields.push(["t", "Time", item.t], ["type", "Type", item.type], ["tier", "Tier", item.tier], ["stem", "Stem", item.stem || ""]);
+      fields.push(["t", "Time", item.t]);
+    } else if (sel.kind === "beat") {
+      fields.push(["t", "Time", item.t]);
     } else if (sel.kind === "lyric_line" || sel.kind === "lyric_word") {
       fields.push(["start", "Start", item.start], ["end", "End", item.end], ["text", "Text", item.text || ""]);
     } else if (sel.kind === "section") {
-      fields.push(["start", "Start", item.start], ["end", "End", item.end], ["label", "Label", item.label || ""], ["energy_level", "Energy", item.energy_level || ""]);
+      fields.push(["start", "Start", item.start], ["end", "End", item.end]);
     } else if (sel.kind === "shot") {
       renderShotInspector(form, sel);
       updateShotNow();
@@ -1014,6 +1274,35 @@
       lab.appendChild(input);
       form.appendChild(lab);
     });
+    if (sel.kind === "event") {
+      const layer = layerOfType(item.type);
+      form.appendChild(selectField("Type", item.type, LAYER_TYPES[layer] || [item.type], (value) => commitField(sel, "type", value)));
+      form.appendChild(selectField("Tier", String(item.tier == null ? 2 : item.tier), ["0", "1", "2", "3", "4"], (value) => commitField(sel, "tier", value)));
+      const stems = LAYER_STEMS[layer] || ["mix"];
+      form.appendChild(selectField("Stem", item.stem || stems[0], stems, (value) => commitField(sel, "stem", value)));
+      const move = document.createElement("label");
+      move.textContent = "Move to layer";
+      const moveSel = document.createElement("select");
+      moveSel.dataset.testid = "move-layer";
+      ["drums", "fills", "gaps", "chart", "chops"].forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        if (name === layer) opt.selected = true;
+        moveSel.appendChild(opt);
+      });
+      const moveBtn = document.createElement("button");
+      moveBtn.type = "button";
+      moveBtn.textContent = "Move";
+      moveBtn.addEventListener("click", () => moveEventToLayer(sel, moveSel.value));
+      move.appendChild(moveSel);
+      form.appendChild(move);
+      form.appendChild(moveBtn);
+    }
+    if (sel.kind === "section") {
+      form.appendChild(selectField("Label", item.label || "verse", ["intro", "verse", "pre-chorus", "chorus", "build-up", "drop", "bridge", "breakdown", "outro"], (value) => commitField(sel, "label", value)));
+      form.appendChild(selectField("Energy", item.energy_level || "mid", ["calm", "mid", "peak"], (value) => commitField(sel, "energy_level", value)));
+    }
     if (sel.kind === "event") {
       const row = document.createElement("div");
       row.className = "stack";
@@ -1291,6 +1580,7 @@
     markDirty();
     applyView();
     if (sel.kind === "event" && key === "type") revealLaneForType(String(value));
+    refreshCount("Edited");
     const next = findSelected(sel.kind, sel.id);
     state.selected = next;
     draw();
@@ -1353,23 +1643,59 @@
     return state.time || 0;
   }
 
+  function selectField(label, value, options, onChange) {
+    const lab = document.createElement("label");
+    lab.textContent = label;
+    const sel = document.createElement("select");
+    options.forEach((opt) => {
+      const o = document.createElement("option");
+      o.value = opt;
+      o.textContent = opt;
+      if (String(opt) === String(value)) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", () => onChange(sel.value));
+    lab.appendChild(sel);
+    return lab;
+  }
+
+  function moveEventToLayer(sel, layer) {
+    const types = LAYER_TYPES[layer];
+    if (!types || !sel || sel.kind !== "event") return;
+    const next = types[0];
+    const def = TYPE_DEFAULTS[next] || { stem: "mix", tier: 2 };
+    commitField(sel, "type", next);
+    const again = findSelected("event", sel.id);
+    if (again) {
+      commitField(again, "stem", def.stem);
+      const third = findSelected("event", sel.id);
+      if (third) commitField(third, "tier", String(def.tier));
+    }
+    setLayerTab(layer);
+  }
+
   function addEvent(atTime, typ) {
     if (!state.amap) return;
     pushUndo();
     const raw = typeof atTime === "number" && isFinite(atTime) ? atTime : playheadTime();
     const t = snapTime(raw);
+    const type = typ || state.paletteType || "kick";
+    const def = TYPE_DEFAULTS[type] || { stem: "drums", tier: 2 };
     const id = uid("usr");
     state.edits.ops.push({
       op: "add",
       kind: "event",
       id,
-      data: { id, t, type: typ || "kick", stem: "drums", strength: 0.8, tier: 2, source: "human", flag: "miss" },
+      data: { id, t, type, stem: def.stem, strength: 0.8, tier: def.tier, source: "human" },
     });
     markDirty();
     applyView();
     state.selected = findSelected("event", id);
+    const layer = layerOfType(type);
+    if (state.tab === "music" && state.layerTab !== "all" && state.layerTab !== layer) setLayerTab(layer);
     draw();
     renderInspector();
+    refreshCount("Added " + type);
   }
 
   function addBookmark() {
@@ -1427,11 +1753,18 @@
     else if (sel.kind === "shot") state.edits.storyboard_ops.push({ op: "remove", id: sel.id });
     else if (sel.kind === "bookmark") state.edits.bookmarks = state.edits.bookmarks.filter((b) => b.id !== sel.id);
     else if (sel.kind === "note") state.edits.notes = state.edits.notes.filter((b) => b.id !== sel.id);
+    else if (sel.kind === "section") state.edits.ops.push({ op: "remove", kind: "section", id: sel.id });
+    else if (sel.kind === "lyric_line") state.edits.ops.push({ op: "remove", kind: "lyric_line", id: sel.id });
+    else if (sel.kind === "beat") {
+      state.edits.beat_ops = state.edits.beat_ops || [];
+      state.edits.beat_ops.push({ op: "remove", kind: sel.down ? "downbeat" : "beat", t: sel.item.t });
+    }
     state.selected = null;
     markDirty();
     applyView();
     draw();
     renderInspector();
+    refreshCount("Deleted");
   }
 
   function nudge(dir) {
@@ -1784,6 +2117,222 @@
     });
   }
 
+  function layerStorageKey() {
+    return "editor-layer-tab:" + (state.projectId || "local");
+  }
+
+  function restoreLayerTab() {
+    const saved = localStorage.getItem(layerStorageKey());
+    if (saved && LAYER_TABS.some((row) => row[0] === saved)) state.layerTab = saved;
+    renderLayerChrome();
+  }
+
+  function setLayerTab(id) {
+    state.layerTab = id;
+    localStorage.setItem(layerStorageKey(), id);
+    const palette = PALETTES[id] || PALETTES.all;
+    const firstEvent = palette.find((row) => TYPE_DEFAULTS[row[0]]);
+    if (firstEvent) state.paletteType = firstEvent[0];
+    renderLayerChrome();
+    draw();
+    renderInspector();
+  }
+
+  function renderLayerChrome() {
+    const bar = $("layer-tabs");
+    if (!bar) return;
+    bar.innerHTML = "";
+    LAYER_TABS.forEach((row) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", state.layerTab === row[0] ? "true" : "false");
+      btn.dataset.layer = row[0];
+      btn.dataset.testid = "layer-" + row[0];
+      btn.textContent = row[1];
+      btn.addEventListener("click", () => setLayerTab(row[0]));
+      bar.appendChild(btn);
+    });
+    const box = $("layer-palette");
+    if (!box) return;
+    box.innerHTML = "";
+    (PALETTES[state.layerTab] || []).forEach((row) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.palette = row[0];
+      btn.textContent = row[1] + " (" + row[2].toUpperCase() + ")";
+      if (state.paletteType === row[0] || state.sectionEnergy === row[0]) btn.classList.add("is-on");
+      btn.addEventListener("click", () => runPalette(row[0]));
+      box.appendChild(btn);
+    });
+  }
+
+  function runPalette(kind) {
+    if (kind === "calm" || kind === "mid" || kind === "peak") {
+      state.sectionEnergy = kind;
+      if (state.selected && state.selected.kind === "section") commitField(state.selected, "energy_level", kind);
+      else renderLayerChrome();
+      return;
+    }
+    if (kind === "bookmark") {
+      state.paletteType = "bookmark";
+      addBookmark();
+      refreshCount("Bookmark");
+      return;
+    }
+    if (kind === "note") {
+      addNote();
+      refreshCount("Note");
+      return;
+    }
+    if (kind === "section" || ["intro", "verse", "pre-chorus", "chorus", "build-up", "drop", "bridge", "breakdown", "outro"].indexOf(kind) >= 0) {
+      addSection(kind === "section" ? "verse" : kind);
+      return;
+    }
+    if (kind === "beat" || kind === "downbeat") {
+      addBeat(kind);
+      return;
+    }
+    if (kind === "tempo") {
+      renderTempoInspector();
+      return;
+    }
+    if (kind === "split" || kind === "merge" || kind === "word" || kind === "retime") {
+      lyricAction(kind);
+      return;
+    }
+    state.paletteType = kind;
+    addEvent(null, kind);
+    renderLayerChrome();
+  }
+
+  function addSection(label) {
+    pushUndo();
+    const start = snapTime(playheadTime());
+    const beat = beats().length > 1 ? beats()[1] - beats()[0] : 0.5;
+    const id = uid("sec");
+    state.edits.ops.push({
+      op: "add",
+      kind: "section",
+      id,
+      data: { id, start, end: start + beat * 8, label, energy: state.sectionEnergy === "peak" ? 0.9 : state.sectionEnergy === "calm" ? 0.25 : 0.55, energy_level: state.sectionEnergy },
+    });
+    markDirty();
+    applyView();
+    state.selected = findSelected("section", id);
+    draw();
+    renderInspector();
+    refreshCount("Section " + label);
+  }
+
+  function addBeat(kind) {
+    pushUndo();
+    const t = snapTime(playheadTime());
+    state.edits.beat_ops = state.edits.beat_ops || [];
+    state.edits.beat_ops.push({ op: "add", kind, t });
+    markDirty();
+    applyView();
+    draw();
+    refreshCount(kind);
+  }
+
+  function renderTempoInspector() {
+    const form = $("inspect-form");
+    form.innerHTML = "";
+    $("inspect-title").textContent = "Tempo / offset";
+    const timing = state.edits.timing || { bpm: (state.amap && state.amap.bpm) || 120, offset_s: 0 };
+    [["bpm", "BPM", timing.bpm], ["offset_s", "Offset s", timing.offset_s || 0]].forEach((row) => {
+      const lab = document.createElement("label");
+      lab.textContent = row[1];
+      const input = document.createElement("input");
+      input.value = row[2];
+      input.addEventListener("change", () => {
+        pushUndo();
+        state.edits.timing = state.edits.timing || {};
+        state.edits.timing[row[0]] = Number(input.value);
+        markDirty();
+        applyView();
+        draw();
+        refreshCount("Timing");
+      });
+      lab.appendChild(input);
+      form.appendChild(lab);
+    });
+  }
+
+  function lyricAction(kind) {
+    const t = snapTime(playheadTime());
+    const lines = (state.view && state.view.lyrics) || [];
+    const sel = state.selected;
+    if (kind === "retime") {
+      if (!sel || (sel.kind !== "lyric_line" && sel.kind !== "lyric_word")) return;
+      commitField(sel, "start", String(t));
+      return;
+    }
+    if (kind === "word") {
+      const line = (sel && sel.kind === "lyric_line" && sel.item) || lines.find((ln) => t >= ln.start && t <= (ln.end || ln.start)) || lines[0];
+      if (!line) return;
+      pushUndo();
+      const id = uid("wd");
+      state.edits.ops.push({
+        op: "add",
+        kind: "lyric_word",
+        id,
+        data: { id, line_id: line.id, start: t, end: t + 0.25, text: "word" },
+      });
+      markDirty();
+      applyView();
+      draw();
+      refreshCount("Word");
+      return;
+    }
+    if (kind === "split") {
+      const line = (sel && sel.kind === "lyric_line" && sel.item) || lines.find((ln) => t > ln.start && t < (ln.end || ln.start));
+      if (!line) return;
+      pushUndo();
+      const id = uid("ly");
+      state.edits.ops.push({ op: "modify", kind: "lyric_line", id: line.id, fields: { end: t }, base: { end: line.end } });
+      state.edits.ops.push({
+        op: "add",
+        kind: "lyric_line",
+        id,
+        data: { id, start: t, end: line.end, text: line.text || "", words: [] },
+      });
+      markDirty();
+      applyView();
+      draw();
+      refreshCount("Split line");
+      return;
+    }
+    if (kind === "merge") {
+      const line = (sel && sel.kind === "lyric_line" && sel.item) || lines[0];
+      if (!line) return;
+      const next = lines.find((ln) => ln.start >= (line.end || line.start) - 0.001 && ln.id !== line.id);
+      if (!next) return;
+      pushUndo();
+      state.edits.ops.push({
+        op: "modify",
+        kind: "lyric_line",
+        id: line.id,
+        fields: { end: next.end, text: ((line.text || "") + " " + (next.text || "")).trim() },
+        base: { end: line.end, text: line.text },
+      });
+      state.edits.ops.push({ op: "remove", kind: "lyric_line", id: next.id });
+      markDirty();
+      applyView();
+      draw();
+      refreshCount("Merge line");
+    }
+  }
+
+  function paletteHotkey(key) {
+    const rows = PALETTES[state.layerTab] || [];
+    const hit = rows.find((row) => row[2] === key);
+    if (!hit) return false;
+    runPalette(hit[0]);
+    return true;
+  }
+
   function setTab(tab) {
     state.tab = tab;
     $("tab-music").classList.toggle("is-on", tab === "music");
@@ -1792,6 +2341,8 @@
     $("tab-scene").setAttribute("aria-pressed", tab === "scene" ? "true" : "false");
     $("timeline").classList.toggle("is-scene", tab === "scene");
     $("shot-panel").hidden = tab !== "scene";
+    if ($("layer-palette")) $("layer-palette").hidden = tab !== "music";
+    renderLayerChrome();
     if (tab === "scene") $("shot-panel").style.height = state.shotSplit + "px";
     draw();
     renderInspector();
@@ -1968,6 +2519,7 @@
 
   function bind() {
     fillFilters();
+    renderLayerChrome();
     $("btn-play").addEventListener("click", playPause);
     $("rate").addEventListener("change", () => {
       state.rate = Number($("rate").value);
@@ -2067,6 +2619,35 @@
     $("folder-input").addEventListener("change", (e) => ingestFiles(e.target.files).catch((err) => setStatus(String(err.message || err))));
     $("file-input").addEventListener("change", (e) => ingestFiles(e.target.files).catch((err) => setStatus(String(err.message || err))));
 
+    function canvasPoint(canvas, e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: (e.clientY - rect.top) * (canvas.height / rect.height),
+      };
+    }
+    if (pins) {
+      pins.addEventListener("mousedown", (e) => {
+        const pt = canvasPoint(pins, e);
+        const hit = hitTest(pt.x, pt.y, pinnedLanes());
+        if (hit.kind === "spectrum") {
+          const near = nearestEvent(hit.t);
+          if (near && !e.altKey) {
+            state.selected = { kind: "event", id: near.id, item: near };
+            seek(near.t);
+            renderInspector();
+            draw();
+            return;
+          }
+          const hz = window.EditorSpectrogram.yToFreq(hit.localY, hit.h, state.specFMin, state.specFMax);
+          const typ = hz < 180 ? "kick" : hz < 2500 ? "snare" : "hat";
+          addEvent(hit.t, typ);
+          return;
+        }
+        seek(hit.t);
+      });
+      pins.addEventListener("wheel", onTimelineWheel, { passive: false });
+    }
     lanes.addEventListener("mousedown", (e) => {
       const rect = lanes.getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -2159,6 +2740,13 @@
       const y = e.clientY - rect.top;
       const hit = hitTest(x, y * (lanes.height / rect.height));
       const tip = $("spec-hover");
+      if (hit.kind === "shot" && hit.item) {
+        tip.hidden = false;
+        tip.style.left = x + 12 + "px";
+        tip.style.top = y + 12 + "px";
+        tip.textContent = (hit.item.id || "") + " " + (hit.item.intent || hit.item.layout || "");
+        return;
+      }
       if (hit.kind !== "spectrum" || !state.spec) {
         tip.hidden = true;
         return;
@@ -2185,8 +2773,19 @@
       if (e.code === "Space") {
         e.preventDefault();
         playPause();
-      } else if (e.key === "1" && !e.shiftKey && !e.ctrlKey) setTab("music");
-      else if (e.key === "2" && !e.shiftKey && !e.ctrlKey) setTab("scene");
+      } else if (e.altKey && e.code && e.code.indexOf("Digit") === 0) {
+        e.preventDefault();
+        const n = e.code.slice(5);
+        const map = { 0: "all", 1: "beats", 2: "sections", 3: "lyrics", 4: "drums", 5: "fills", 6: "gaps", 7: "chart", 8: "chops", 9: "marks" };
+        if (map[n]) {
+          setTab("music");
+          setLayerTab(map[n]);
+        }
+      } else if (e.key === "1" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("music");
+      else if (e.key === "2" && !e.shiftKey && !e.ctrlKey && !e.altKey) setTab("scene");
+      else if (state.tab === "music" && !e.ctrlKey && !e.metaKey && !e.altKey && paletteHotkey(e.key)) {
+        e.preventDefault();
+      }
       else if (e.key === "?" || (e.shiftKey && e.key === "/")) $("help").showModal();
       else if (state.tab === "scene" && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
