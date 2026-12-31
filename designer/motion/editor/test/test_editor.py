@@ -146,6 +146,13 @@ def main() -> None:
             fail("added section missing from merged map")
         if not any(abs(float(t) - 7.5) < 1e-6 for t in merged.get("downbeats") or []):
             fail("added downbeat missing from merged map")
+        charts = merged.get("charts") or []
+        if not any(c.get("id") == "chart:drums" for c in charts):
+            fail("old project did not migrate a drums chart")
+        drum = next(c for c in charts if c.get("id") == "chart:drums")
+        moved = next((n for n in drum.get("notes") or [] if n.get("id") == "ev:kick:0.000:2"), None)
+        if not moved or abs(float(moved.get("t") or 0) - 0.02) > 1e-6:
+            fail(f"migrated kick edit missing: {moved}")
         if "ev:hat:0.500:4" in ids:
             fail("false positive hat still in merged events")
         board = json.load(open(os.path.join(tmp, "storyboard.merged.json"), encoding="utf-8"))

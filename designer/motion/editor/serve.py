@@ -24,6 +24,7 @@ WRITE_NAMES = {
     "handoff.json",
     "handoff-prompt.txt",
     "scene-notes.json",
+    "charts.json",
 }
 READ_JSON = {
     "audio-map.json",
@@ -38,6 +39,7 @@ READ_JSON = {
     "remotion.json",
     "merge-report.json",
     "qa_report.json",
+    "charts.json",
 }
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
 VIDEO_EXT = {".mp4", ".webm", ".mov"}
