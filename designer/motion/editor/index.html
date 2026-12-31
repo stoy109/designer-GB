@@ -32,9 +32,13 @@
         <option value="8">1/8</option>
         <option value="3">1/3</option>
       </select>
-      <label class="icon-toggle" title="Metronome"><input type="checkbox" id="chk-metro" aria-label="Metronome"><span>M</span></label>
-      <label class="icon-toggle" title="Hit ticks"><input type="checkbox" id="chk-hits" checked aria-label="Hit ticks"><span>H</span></label>
-      <label class="icon-toggle" title="Follow playhead"><input type="checkbox" id="chk-follow" aria-label="Follow"><span>F</span></label>
+      <div class="seg" id="mode-seg" role="group" aria-label="Compose or record">
+        <button type="button" id="mode-compose" class="is-on" data-testid="mode-compose">Compose</button>
+        <button type="button" id="mode-record" data-testid="chart-record">Record</button>
+      </div>
+      <label class="icon-toggle" title="Metronome"><input type="checkbox" id="chk-metro" aria-label="Metronome"><span>Metro</span></label>
+      <label class="icon-toggle" title="Hit ticks"><input type="checkbox" id="chk-hits" checked aria-label="Hit ticks"><span>Hits</span></label>
+      <label class="icon-toggle" title="Follow playhead"><input type="checkbox" id="chk-follow" aria-label="Follow"><span>Follow</span></label>
       <div class="split">
         <button type="button" id="btn-loop" title="Toggle loop (L)">Loop</button>
         <button type="button" id="loop-menu-btn" aria-haspopup="true" aria-label="Loop presets">▾</button>
@@ -83,48 +87,33 @@
         <label class="file-btn">Choose files
           <input id="file-input" type="file" multiple>
         </label>
+        <button type="button" id="loader-cancel" hidden>Cancel</button>
       </div>
       <p id="load-status" class="muted" aria-live="polite"></p>
     </div>
   </section>
 
   <div class="workspace">
-    <aside class="filters" aria-label="Charts">
-      <div class="side-head">
-        <h2>Charts</h2>
-        <button type="button" id="layers-btn" title="Layers">Layers</button>
+    <aside class="filters" aria-label="Tracks">
+      <div id="track-side" class="track-side" data-testid="track-side"></div>
+      <div id="scene-side" class="scene-side" hidden>
+        <h2>Scene</h2>
+        <p class="hint">Shots stay on the same timeline. Select a shot to edit intent, camera, and notes.</p>
+        <button type="button" id="btn-add-shot">Add shot</button>
       </div>
-      <div id="chart-list" class="chart-list" data-testid="chart-list"></div>
-      <div class="side-foot">
-        <button type="button" id="chart-new" data-testid="chart-new">New chart</button>
-        <button type="button" id="chart-add-auto" data-testid="chart-add-auto">Add auto chart</button>
-      </div>
-      <div id="layers-pop" class="layers-pop" hidden>
-        <div id="filter-list" class="filter-list"></div>
-        <label class="stack-field">Gain <input id="spec-gain" type="range" min="-24" max="36" value="8"></label>
-        <label class="stack-field">Contrast <input id="spec-contrast" type="range" min="50" max="220" value="120"></label>
-        <label class="stack-field">Low cut Hz <input id="spec-fmin" type="range" min="20" max="400" value="30"></label>
-        <label class="stack-field">High cut Hz <input id="spec-fmax" type="range" min="1000" max="12000" value="8000"></label>
-        <div class="stack">
-          <button type="button" id="btn-add-event">Add event</button>
-          <button type="button" id="btn-add-bookmark">Bookmark</button>
-          <button type="button" id="btn-add-note">Note</button>
-          <button type="button" id="btn-add-shot">Add shot</button>
-        </div>
+      <div class="side-foot" id="chart-foot">
+        <button type="button" id="chart-new" data-testid="chart-new">+ New chart</button>
+        <button type="button" id="chart-add-auto" data-testid="chart-add-auto">+ From auto</button>
       </div>
     </aside>
 
     <main id="timeline" class="timeline-wrap">
-      <div class="ruler-row">
+      <div class="ruler-row" id="scene-ruler-row">
         <canvas id="ruler" height="28" aria-hidden="true"></canvas>
       </div>
       <div id="pin-wrap" class="pin-wrap">
         <button type="button" id="pin-toggle" title="Collapse waveform strip">Strip</button>
         <canvas id="pins" data-testid="pins" aria-label="Waveform and spectrum"></canvas>
-      </div>
-      <div id="layer-chrome" class="layer-chrome">
-        <div id="layer-tabs" class="layer-tabs" role="tablist" aria-label="Music layers"></div>
-        <div id="layer-palette-bar" class="layer-palette layer-palette-bar" aria-label="Layer add palette"></div>
       </div>
       <div id="timing-panel" class="timing-panel" data-testid="timing-panel" hidden>
         <div class="chart-toolbar">
@@ -140,16 +129,20 @@
         <table id="tp-table" class="tp-table" data-testid="tp-table"></table>
         <div id="bm-list" class="bm-list" data-testid="bm-list"></div>
       </div>
-      <div id="chart-panel" class="chart-panel" data-testid="chart-panel">
-        <div class="chart-toolbar">
-          <button type="button" id="chart-record" data-testid="chart-record" title="Compose / Record">Record</button>
-          <button type="button" id="chart-orient" title="Flip playfield">Flip</button>
-          <button type="button" id="chart-quantize-btn" title="Quantize">Quantize</button>
+      <div id="music-stage" class="music-stage" data-testid="music-stage">
+        <canvas id="music" data-testid="music" aria-label="Music timeline"></canvas>
+        <div id="music-empty" class="music-empty" hidden>
+          <div class="card">
+            <h2>No charts yet</h2>
+            <p>Add a chart to place notes, or bring in detected charts from auto.</p>
+            <div class="cards">
+              <button type="button" id="empty-new-chart">+ New chart</button>
+              <button type="button" id="empty-from-auto">+ From auto</button>
+            </div>
+          </div>
         </div>
-        <canvas id="mania" data-testid="mania" aria-label="Mania playfield"></canvas>
       </div>
-      <div id="chart-split" class="chart-split" title="Resize playfield"></div>
-      <div id="lane-scroll" class="lane-scroll" role="tabpanel" aria-label="Active layer">
+      <div id="lane-scroll" class="lane-scroll" role="tabpanel" aria-label="Scene timeline" hidden>
         <canvas id="lanes" data-testid="lanes"></canvas>
         <div id="spec-hover" class="spec-hover" hidden></div>
       </div>
@@ -167,7 +160,7 @@
         </div>
       </div>
       <div class="overview-row">
-        <canvas id="overview" data-testid="overview" height="32" aria-label="Timeline overview"></canvas>
+        <canvas id="overview" data-testid="overview" height="24" aria-label="Timeline overview"></canvas>
         <label class="inline zoom-inline">Zoom
           <input id="zoom" type="range" min="20" max="400" value="90">
         </label>
@@ -180,30 +173,6 @@
         <p id="shot-now" class="muted"></p>
       </div>
       <h2 id="inspect-title">Inspector</h2>
-      <div id="chart-props" class="chart-props">
-        <label class="stack-field">Keys <input id="chart-keys" type="number" min="1" max="10" value="4"></label>
-        <label class="stack-field">Tag
-          <select id="chart-tag">
-            <option>piano</option><option>drums</option><option>vocals</option><option>bass</option>
-            <option>synth</option><option>guitar</option><option>strings</option><option>fx</option>
-            <option>chops</option><option selected>other</option>
-          </select>
-        </label>
-        <label class="stack-field">Lane tags <input id="chart-lane-tags" type="text" placeholder="kick, snare, hat"></label>
-        <button type="button" id="chart-regen" data-testid="chart-regen">Regenerate auto</button>
-        <label class="stack-field">Note tag
-          <select id="chart-note-tag">
-            <option value="">(lane tag)</option>
-            <option>fill</option><option>burst</option><option>gap</option><option>release</option>
-            <option>kick</option><option>snare</option><option>hat</option>
-          </select>
-        </label>
-        <input id="chart-note-tag-text" type="text" placeholder="Free tag" aria-label="Free note tag">
-        <button type="button" id="chart-apply-tag">Apply tag</button>
-        <label class="stack-field">Quantize <input id="chart-quantize" type="range" min="0" max="1" step="0.1" value="1"></label>
-        <label class="stack-field">Offset ms <input id="chart-offset" type="number" value="0" step="1"></label>
-        <label class="check"><input type="checkbox" id="chart-countin"> Count-in</label>
-      </div>
       <form id="inspect-form" class="inspect-form"></form>
       <div id="prompt-box" class="prompt-box" hidden>
         <label for="prompt-text">Builder prompt</label>
@@ -226,20 +195,18 @@
       <li>Ctrl+B bookmark, Ctrl+Shift+B remove nearest</li>
       <li>Ctrl+Left/Right jump bookmarks</li>
       <li>Ctrl+Up/Down rate</li>
-      <li>Wheel scrolls lanes. Alt+wheel pans the timeline. Ctrl+wheel or pinch zooms</li>
-      <li>A tap-to-chart at the playhead. I loop in, O loop out, L toggle loop</li>
+      <li>Wheel scrolls tracks. Alt+wheel pans the timeline. Ctrl+wheel or pinch zooms</li>
+      <li>Click a lane to place a note at that time. A or Enter places on the armed lane at the playhead</li>
+      <li>I loop in, O loop out, L toggle loop. Drag the ruler to set a beat-snapped loop</li>
       <li>Shift+1..5 snap 1/1 1/2 1/4 1/8 1/3</li>
-      <li>Drag empty lane space to marquee-select. Shift-drag adds. Ctrl-drag toggles. Click empty space clears</li>
-      <li>Ctrl+A selects the active layer, or the loop if a loop is on</li>
+      <li>Drag empty lane space to marquee-select. Shift-drag adds. Ctrl-drag toggles</li>
+      <li>Ctrl+A selects notes in the focused chart, or the loop if a loop is on</li>
       <li>Ctrl+C/X/V copy, cut, paste at the playhead. Ctrl+D duplicate. Shift+Q quantize</li>
-      <li>J/K nudge selection by snap. Alt while dragging ignores snap</li>
-      <li>Right-click a mark for the context menu</li>
-      <li>M note, [ ] prev/next mark</li>
+      <li>Arrow keys nudge the selection. Alt while dragging ignores snap</li>
+      <li>Right-click a note for the context menu</li>
       <li>Delete remove, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save</li>
-      <li>1 Music tab, 2 Scene tab</li>
-      <li>Alt+1..9 layer tabs: Beats, Sections, Lyrics, Drums, Fills, Gaps, Chart, Chops, Marks. Alt+0 All</li>
-      <li>Layer palette hotkeys add the selected type at the snapped playhead. A repeats that type while playing</li>
-      <li>Click a mark on the spectrum to select it. Alt+click spectrum to add a snapped event</li>
+      <li>1 Music, 2 Timing, 3 Scene</li>
+      <li>Record: lane keys are shown on each row. Space stays play/pause</li>
       <li>Scene shot list: Up/Down move selection, Enter focus inspector</li>
     </ul>
     <button type="button" id="help-close">Close</button>
@@ -254,6 +221,43 @@
     <div class="actions">
       <button type="button" id="export-cancel">Cancel</button>
       <button type="button" id="export-go" data-testid="export-go">Continue</button>
+    </div>
+  </dialog>
+
+  <dialog id="chart-dialog" data-testid="chart-dialog">
+    <h2>New chart</h2>
+    <label class="stack-field">Name <input id="new-chart-name" type="text" value="Chart"></label>
+    <label class="stack-field">Tag
+      <select id="new-chart-tag">
+        <option>piano</option><option>drums</option><option>vocals</option><option>bass</option>
+        <option>synth</option><option>guitar</option><option>strings</option><option>fx</option>
+        <option>chops</option><option selected>other</option>
+      </select>
+    </label>
+    <label class="stack-field">Lane preset
+      <select id="new-chart-preset">
+        <option value="drums">Drums</option>
+        <option value="chops">Vocal chops</option>
+        <option value="piano">Piano</option>
+        <option value="blank" selected>Blank</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button type="button" id="chart-dialog-cancel">Cancel</button>
+      <button type="button" id="chart-dialog-go">Create</button>
+    </div>
+  </dialog>
+
+  <dialog id="lane-dialog">
+    <h2>Remove lane</h2>
+    <p id="lane-dialog-text">This lane still has notes.</p>
+    <label class="stack-field">Move notes to
+      <select id="lane-dialog-dest"></select>
+    </label>
+    <div class="actions">
+      <button type="button" id="lane-dialog-cancel">Cancel</button>
+      <button type="button" id="lane-dialog-delete">Delete notes</button>
+      <button type="button" id="lane-dialog-move">Move notes</button>
     </div>
   </dialog>
 

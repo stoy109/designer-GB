@@ -159,6 +159,24 @@ def main() -> None:
             fail(f"migrated kick edit missing: {moved}")
         if "ev:hat:0.500:4" in ids:
             fail("false positive hat still in merged events")
+        edits["ops"].append({"op": "remove", "kind": "event", "id": "ev:snare:1.000:3"})
+        with open(os.path.join(tmp, "edits.json"), "w", encoding="utf-8") as f:
+            json.dump(edits, f)
+        proc = run([sys.executable, APPLY, tmp])
+        if proc.returncode != 0:
+            fail(proc.stderr or proc.stdout)
+        merged = json.load(open(os.path.join(tmp, "audio-map.merged.json"), encoding="utf-8"))
+        ids = {e.get("id"): e for e in merged.get("events") or []}
+        if "ev:snare:1.000:3" in ids:
+            fail("deleted snare came back after charts_to_events")
+        drum = next(c for c in merged.get("charts") or [] if c.get("id") == "chart:drums")
+        if any(n.get("id") == "ev:snare:1.000:3" for n in drum.get("notes") or []):
+            fail("deleted snare still on the drums chart")
+        sample = next(iter(ids.values()), None)
+        if sample:
+            for key in ("type", "tags", "chart_id", "chart_tags", "lane_tag"):
+                if key not in sample:
+                    fail(f"merged event missing builder field {key}")
         board = json.load(open(os.path.join(tmp, "storyboard.merged.json"), encoding="utf-8"))
         shot = next(s for s in board["shots"] if s["id"] == "shot-02")
         if shot.get("intent") != "Hold the sung line through the chop":
@@ -208,6 +226,19 @@ def main() -> None:
             saved = json.load(open(os.path.join(tmp, "edits.json"), encoding="utf-8"))
             if saved.get("ops")[1]["id"] != "usr:miss-1":
                 fail("saved edits.json missing add op")
+            charts_put = {
+                "schema_version": 2,
+                "route": "manual",
+                "timing_points": [{"id": "tp:0", "offset": 0, "bpm": 120, "meter": 4}],
+                "charts": [],
+            }
+            code, body = http(
+                f"http://127.0.0.1:{args.port}/api/file?name=charts.json",
+                data=json.dumps(charts_put).encode("utf-8"),
+                method="PUT",
+            )
+            if code != 200:
+                fail(f"save charts failed: {code} {body!r}")
             handoff = {
                 "schema_version": 1,
                 "kind": "motion-handoff",
@@ -257,6 +288,10 @@ def main() -> None:
                 server.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 server.kill()
+        charts = os.path.join(HERE, "test_charts.py")
+        proc = run([sys.executable, charts])
+        if proc.returncode != 0 or "chart tests: ok" not in proc.stdout:
+            fail(proc.stderr or proc.stdout or "chart tests failed")
     print("editor tests: ok")
 
 

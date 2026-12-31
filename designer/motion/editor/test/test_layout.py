@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Layout checks: one-row top bar and no horizontal overflow."""
+"""Layout checks: one-row top bar, no overflow, Music track timeline."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 EDITOR = os.path.dirname(HERE)
 
-VIEWPORTS = ((1365, 620), (1280, 720), (1920, 1080))
+VIEWPORTS = ((1024, 640), (1365, 620), (1280, 720), (1920, 1080))
 
 
 def fail(msg: str) -> None:
@@ -22,13 +22,14 @@ def measure(page) -> dict:
     return page.evaluate(
         """() => {
           const top = document.querySelector('.top');
-          const mania = document.getElementById('mania');
+          const music = document.getElementById('music');
           const overview = document.getElementById('overview');
-          const lanes = document.getElementById('lane-scroll');
           const loader = document.getElementById('loader');
           const overflow = [];
           document.querySelectorAll('body *').forEach((el) => {
             if (el.closest('.menu') || el.closest('#loader') || el.closest('dialog') || el.classList.contains('skip')) return;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return;
             const r = el.getBoundingClientRect();
             if (r.width < 1 || r.height < 1) return;
             if (r.right > window.innerWidth + 1 || r.left < -1) overflow.push(el.id || el.className || el.tagName);
@@ -38,17 +39,34 @@ def measure(page) -> dict:
             return !el.hidden && getComputedStyle(el).display !== 'none' && r.height > 4 && r.width > 4;
           });
           const tops = topKids.map((el) => Math.round(el.getBoundingClientRect().top));
+          const musicBox = music ? music.getBoundingClientRect() : {height: 0, width: 0};
+          const overlap = [];
+          const inspect = document.querySelector('.inspect');
+          const side = document.querySelector('.filters');
+          if (music && inspect && side) {
+            const a = music.getBoundingClientRect();
+            const b = inspect.getBoundingClientRect();
+            const c = side.getBoundingClientRect();
+            if (a.right > b.left + 1) overlap.push('music/inspector');
+            if (c.right > a.left + 1) overlap.push('tracks/music');
+          }
           return {
             topH: Math.round(top.getBoundingClientRect().height),
-            topWrap: Math.max(...tops) - Math.min(...tops) > 8,
+            topWrap: tops.length ? Math.max(...tops) - Math.min(...tops) > 8 : false,
             overflow,
-            maniaH: mania && !mania.closest('[hidden]') ? Math.round(mania.getBoundingClientRect().height) : 0,
+            overlap,
+            musicH: Math.round(musicBox.height),
+            musicW: Math.round(musicBox.width),
             overviewBottom: overview ? Math.round(overview.getBoundingClientRect().bottom) : 0,
-            lanesBottom: lanes && !lanes.hidden ? Math.round(lanes.getBoundingClientRect().bottom) : 0,
             loaderHidden: loader.classList.contains('is-hidden') || getComputedStyle(loader).display === 'none',
             status: (document.getElementById('status') || {}).textContent || '',
             docW: document.documentElement.scrollWidth,
             winW: window.innerWidth,
+            hasLayerTabs: !!document.getElementById('layer-tabs'),
+            hasMania: !!document.getElementById('mania'),
+            chartProps: !!document.getElementById('chart-props'),
+            emptyCard: !!(document.getElementById('music-empty') && !document.getElementById('music-empty').hidden),
+            trackSide: !!(document.getElementById('track-side') && document.getElementById('track-side').children.length),
           };
         }"""
     )
@@ -64,15 +82,21 @@ def check_page(page, loaded: bool, label: str) -> None:
         fail(f"{label}: document overflows horizontally ({data['docW']} > {data['winW']})")
     if data["overflow"]:
         fail(f"{label}: elements overflow horizontally: {data['overflow'][:8]}")
+    if data["overlap"]:
+        fail(f"{label}: panes overlap: {data['overlap']}")
+    if data["hasLayerTabs"] or data["hasMania"] or data["chartProps"]:
+        fail(f"{label}: leftover Music chrome is still in the page")
     if loaded:
         if not data["loaderHidden"]:
             fail(f"{label}: route chooser still visible after load")
         if "Server project not loaded" in data["status"]:
             fail(f"{label}: status still says server project not loaded")
-        if data["maniaH"] and data["maniaH"] < 120:
-            fail(f"{label}: mania playfield too short ({data['maniaH']}px)")
-        if data["lanesBottom"] and data["overviewBottom"] and data["lanesBottom"] > data["overviewBottom"] + 2:
-            fail(f"{label}: lanes overlap the minimap")
+        if data["musicH"] < 180:
+            fail(f"{label}: music timeline too short ({data['musicH']}px)")
+        if data["musicW"] < 240:
+            fail(f"{label}: music timeline too narrow ({data['musicW']}px)")
+        if not data["trackSide"]:
+            fail(f"{label}: track headers missing")
     elif data["loaderHidden"]:
         fail(f"{label}: route chooser hidden with no project")
 
@@ -100,13 +124,13 @@ def run_browser(browser_name: str, loaded_url: str, empty_url: str, shots: str |
                         name = f"{browser_name}_{width}x{height}_{'loaded' if loaded else 'empty'}.png"
                         page.screenshot(path=os.path.join(shots, name), full_page=False)
                     page.close()
-            page = browser.new_page(viewport={"width": 1365, "height": 620}, device_scale_factor=1.5)
+            page = browser.new_page(viewport={"width": 1024, "height": 640})
             page.goto(loaded_url, wait_until="load")
             page.wait_for_function("() => window.__editor && window.__editor.state.amap && document.getElementById('loader').classList.contains('is-hidden')", timeout=15000)
             page.wait_for_timeout(250)
-            check_page(page, True, f"{browser_name} 150% zoom")
+            check_page(page, True, f"{browser_name} 1024x640 150%-equivalent")
             if shots:
-                page.screenshot(path=os.path.join(shots, f"{browser_name}_150zoom_loaded.png"), full_page=False)
+                page.screenshot(path=os.path.join(shots, f"{browser_name}_1024x640_loaded.png"), full_page=False)
             page.close()
         finally:
             browser.close()

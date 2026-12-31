@@ -471,7 +471,8 @@ def merge_project(project: str, edits_path: str = "") -> dict[str, Any]:
     lyric_ops = [op for op in ops if str(op.get("kind") or "").startswith("lyric")]
     section_ops = [op for op in ops if str(op.get("kind") or "") == "section"]
     merged = copy.deepcopy(amap)
-    merged["events"] = apply_event_ops(list(amap.get("events") or []), event_ops, report)
+    edited_events = apply_event_ops(list(amap.get("events") or []), event_ops, report)
+    merged["events"] = edited_events
     lyric_replacement = edits.get("lyrics") if isinstance(edits.get("lyrics"), list) else None
     section_replacement = edits.get("sections") if isinstance(edits.get("sections"), list) else None
     merged["lyrics"] = apply_lyric_ops(list(amap.get("lyrics") or []), lyric_ops, lyric_replacement, report)
@@ -492,14 +493,25 @@ def merge_project(project: str, edits_path: str = "") -> dict[str, Any]:
     )
     if isinstance(edits.get("timing"), dict) and edits["timing"].get("bpm") is not None:
         merged["bpm"] = edits["timing"]["bpm"]
-    charts = chartlib.load_charts(project, [] if route == "manual" else list(merged.get("events") or []))
-    if isinstance(edits.get("charts"), list):
-        charts = copy.deepcopy(edits["charts"])
+    charts_file = chartlib.load_charts_file(project)
+    if charts_file is not None:
+        charts = [chartlib.normalize_chart(c) for c in list(charts_file.get("charts") or [])]
+        if charts_file.get("route"):
+            route = str(charts_file.get("route") or route)
+            merged["route"] = route
+    elif isinstance(edits.get("charts"), list):
+        charts = [chartlib.normalize_chart(c) for c in copy.deepcopy(edits["charts"])]
+    elif route == "manual":
+        charts = []
+    else:
+        charts = chartlib.load_charts(project, list(amap.get("events") or []))
+    if event_ops:
+        charts = chartlib.migrate_event_ops(charts, event_ops)
     charts = chartlib.apply_chart_ops(charts, list(edits.get("chart_ops") or []), report)
     merged["charts"] = charts
-    chart_events = chartlib.charts_to_events(charts)
-    if chart_events:
-        merged["events"] = chart_events
+    # Charts are the source of truth for hits. Legacy event ops are migrated
+    # onto notes first, so deletions stay gone after charts_to_events.
+    merged["events"] = chartlib.charts_to_events(charts)
     merged["bookmarks"] = list(edits.get("bookmarks") or [])
     merged["notes"] = list(edits.get("notes") or [])
     merged["human_edits"] = {
