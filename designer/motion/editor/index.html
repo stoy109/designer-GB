@@ -40,6 +40,7 @@
       </label>
       <label class="check"><input type="checkbox" id="chk-metro"> Metronome</label>
       <label class="check"><input type="checkbox" id="chk-hits" checked> Hit ticks</label>
+      <label class="check" title="Keep the playhead in view while playing"><input type="checkbox" id="chk-follow"> Follow</label>
       <button type="button" id="btn-loop">Loop</button>
       <button type="button" id="loop-beat" data-testid="loop-beat">This beat</button>
       <button type="button" id="loop-bar" data-testid="loop-bar">This bar</button>
@@ -83,8 +84,7 @@
         <button type="button" id="btn-add-note">Note</button>
         <button type="button" id="btn-add-shot">Add shot</button>
       </div>
-      <div id="layer-palette" class="layer-palette" aria-label="Layer add palette"></div>
-      <p class="hint">Space play. Ctrl+B bookmark. 1 Music, 2 Scene. ? shortcuts.</p>
+      <p class="hint">Space play. Drag empty lane space to select. ? shortcuts.</p>
     </aside>
 
     <main id="timeline" class="timeline-wrap">
@@ -94,7 +94,10 @@
       <div id="pin-wrap" class="pin-wrap">
         <canvas id="pins" data-testid="pins" aria-label="Waveform and spectrum"></canvas>
       </div>
-      <div id="layer-tabs" class="layer-tabs" role="tablist" aria-label="Music layers"></div>
+      <div id="layer-chrome" class="layer-chrome">
+        <div id="layer-tabs" class="layer-tabs" role="tablist" aria-label="Music layers"></div>
+        <div id="layer-palette-bar" class="layer-palette layer-palette-bar" aria-label="Layer add palette"></div>
+      </div>
       <div id="lane-scroll" class="lane-scroll" role="tabpanel" aria-label="Active layer">
         <canvas id="lanes" data-testid="lanes"></canvas>
         <div id="spec-hover" class="spec-hover" hidden></div>
@@ -151,7 +154,11 @@
       <li>Wheel scrolls lanes. Alt+wheel pans the timeline. Ctrl+wheel or pinch zooms</li>
       <li>A tap-to-chart at the playhead. I loop in, O loop out, L toggle loop</li>
       <li>Shift+1..5 snap 1/1 1/2 1/4 1/8 1/3</li>
-      <li>J/K nudge selection by snap</li>
+      <li>Drag empty lane space to marquee-select. Shift-drag adds. Ctrl-drag toggles. Click empty space clears</li>
+      <li>Ctrl+A selects the active layer, or the loop if a loop is on</li>
+      <li>Ctrl+C/X/V copy, cut, paste at the playhead. Ctrl+D duplicate. Shift+Q quantize</li>
+      <li>J/K nudge selection by snap. Alt while dragging ignores snap</li>
+      <li>Right-click a mark for the context menu</li>
       <li>M note, [ ] prev/next mark</li>
       <li>Delete remove, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save</li>
       <li>1 Music tab, 2 Scene tab</li>
@@ -174,6 +181,8 @@
       <button type="button" id="export-go" data-testid="export-go">Continue</button>
     </div>
   </dialog>
+
+  <div id="ctx-menu" class="ctx-menu" hidden role="menu"></div>
 
   <audio id="audio" preload="auto"></audio>
   <script src="js/inferno.js"></script>
