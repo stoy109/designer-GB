@@ -13,6 +13,8 @@ import hashlib
 import json
 import os
 import sys
+
+import charts as chartlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -473,7 +475,15 @@ def merge_project(project: str, edits_path: str = "") -> dict[str, Any]:
     lyric_replacement = edits.get("lyrics") if isinstance(edits.get("lyrics"), list) else None
     section_replacement = edits.get("sections") if isinstance(edits.get("sections"), list) else None
     merged["lyrics"] = apply_lyric_ops(list(amap.get("lyrics") or []), lyric_ops, lyric_replacement, report)
-    merged["sections"] = apply_section_ops(list(amap.get("sections") or []), section_ops, section_replacement, report)
+    route = "auto"
+    charts_path = os.path.join(project, "charts.json")
+    if os.path.isfile(charts_path):
+        route = str(load_json(charts_path).get("route") or "auto")
+    if str(edits.get("route") or "") == "manual":
+        route = "manual"
+    base_sections = [] if route == "manual" else list(amap.get("sections") or [])
+    merged["sections"] = apply_section_ops(base_sections, section_ops, section_replacement, report)
+    merged["route"] = route
     merged["beats"], merged["downbeats"] = apply_beat_ops(
         list(amap.get("beats") or []),
         list(amap.get("downbeats") or []),
@@ -482,6 +492,14 @@ def merge_project(project: str, edits_path: str = "") -> dict[str, Any]:
     )
     if isinstance(edits.get("timing"), dict) and edits["timing"].get("bpm") is not None:
         merged["bpm"] = edits["timing"]["bpm"]
+    charts = chartlib.load_charts(project, [] if route == "manual" else list(merged.get("events") or []))
+    if isinstance(edits.get("charts"), list):
+        charts = copy.deepcopy(edits["charts"])
+    charts = chartlib.apply_chart_ops(charts, list(edits.get("chart_ops") or []), report)
+    merged["charts"] = charts
+    chart_events = chartlib.charts_to_events(charts)
+    if chart_events:
+        merged["events"] = chart_events
     merged["bookmarks"] = list(edits.get("bookmarks") or [])
     merged["notes"] = list(edits.get("notes") or [])
     merged["human_edits"] = {

@@ -16,6 +16,7 @@
     </div>
     <nav class="tabs" aria-label="Editor tabs">
       <button type="button" id="tab-music" class="tab is-on" data-tab="music" aria-pressed="true">Music</button>
+      <button type="button" id="tab-timing" class="tab" data-tab="timing" aria-pressed="false">Timing</button>
       <button type="button" id="tab-scene" class="tab" data-tab="scene" aria-pressed="false">Scene</button>
     </nav>
     <div class="transport" role="group" aria-label="Transport">
@@ -49,6 +50,9 @@
       <button type="button" id="loop-sel" data-testid="loop-sel">Selection</button>
     </div>
     <div class="actions">
+      <button type="button" id="route-manual" data-testid="route-manual">New manual project</button>
+      <button type="button" id="route-auto" data-testid="route-auto">New auto project</button>
+      <button type="button" id="route-open" data-testid="route-open">Open</button>
       <button type="button" id="btn-save" data-testid="save">Save edits</button>
       <button type="button" id="btn-export" data-testid="export">Export JSON</button>
       <button type="button" id="btn-prompt" data-testid="prompt">Copy prompt</button>
@@ -56,7 +60,8 @@
   </header>
 
   <section id="loader" class="loader" aria-label="Load project">
-    <p>Drop a project folder here, or choose files. Auto files stay unchanged; edits go to <code>edits.json</code>.</p>
+    <p>Choose a route, then drop a project folder or choose files. Auto files stay unchanged; edits go to <code>edits.json</code>.</p>
+    <p id="route-label" class="muted">Route: open existing project</p>
     <div class="loader-row">
       <label class="file-btn">Choose folder
         <input id="folder-input" type="file" webkitdirectory multiple>
@@ -97,6 +102,53 @@
       <div id="layer-chrome" class="layer-chrome">
         <div id="layer-tabs" class="layer-tabs" role="tablist" aria-label="Music layers"></div>
         <div id="layer-palette-bar" class="layer-palette layer-palette-bar" aria-label="Layer add palette"></div>
+      </div>
+      <div id="timing-panel" class="timing-panel" data-testid="timing-panel" hidden>
+        <div class="chart-toolbar">
+          <button type="button" id="tp-add" data-testid="tp-add">Add at playhead</button>
+          <button type="button" id="tp-here">Use current time</button>
+          <button type="button" id="tp-nudge-back">Offset -1 ms</button>
+          <button type="button" id="tp-nudge-fwd">Offset +1 ms</button>
+          <button type="button" id="tp-delete">Delete point</button>
+          <button type="button" id="tp-tap" data-testid="tp-tap">Tap BPM</button>
+          <span id="tp-tap-readout" class="muted">Tap in time</span>
+          <button type="button" id="bm-add">Bookmark at playhead</button>
+        </div>
+        <table id="tp-table" class="tp-table" data-testid="tp-table"></table>
+        <div id="bm-list" class="bm-list" data-testid="bm-list"></div>
+      </div>
+      <div id="chart-panel" class="chart-panel" data-testid="chart-panel">
+        <div class="chart-toolbar">
+          <button type="button" id="chart-new" data-testid="chart-new">New chart</button>
+          <label class="inline">Keys <input id="chart-keys" type="number" min="1" max="10" value="4"></label>
+          <label class="inline">Tag
+            <select id="chart-tag">
+              <option>piano</option><option>drums</option><option>vocals</option><option>bass</option>
+              <option>synth</option><option>guitar</option><option>strings</option><option>fx</option>
+              <option>chops</option><option selected>other</option>
+            </select>
+          </label>
+          <button type="button" id="chart-regen" data-testid="chart-regen">Regenerate auto</button>
+          <button type="button" id="chart-add-auto" data-testid="chart-add-auto">Add auto chart</button>
+          <label class="inline">Tag note
+            <select id="chart-note-tag">
+              <option value="">(lane tag)</option>
+              <option>fill</option><option>burst</option><option>gap</option><option>release</option>
+              <option>kick</option><option>snare</option><option>hat</option>
+            </select>
+          </label>
+          <input id="chart-note-tag-text" type="text" placeholder="Free tag" aria-label="Free note tag">
+          <button type="button" id="chart-apply-tag">Apply tag</button>
+          <button type="button" id="chart-record" data-testid="chart-record">Record</button>
+          <button type="button" id="chart-orient">Flip playfield</button>
+          <button type="button" id="chart-osu" data-testid="chart-osu">Export .osu</button>
+          <label class="inline">Quantize <input id="chart-quantize" type="range" min="0" max="1" step="0.1" value="1"></label>
+          <button type="button" id="chart-quantize-btn">Apply quantize</button>
+          <label class="inline">Offset ms <input id="chart-offset" type="number" value="0" step="1"></label>
+          <label class="check"><input type="checkbox" id="chart-countin"> Count-in</label>
+        </div>
+        <div id="chart-list" class="chart-list" data-testid="chart-list"></div>
+        <canvas id="mania" data-testid="mania" aria-label="Mania playfield"></canvas>
       </div>
       <div id="lane-scroll" class="lane-scroll" role="tabpanel" aria-label="Active layer">
         <canvas id="lanes" data-testid="lanes"></canvas>
@@ -189,6 +241,8 @@
   <script src="js/fft.js"></script>
   <script src="js/spectrogram.js"></script>
   <script src="js/shotlist.js"></script>
+  <script src="js/charts.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/mania.js"></script>
 </body>
 </html>

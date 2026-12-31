@@ -40,6 +40,7 @@
   const state = {
     mode: location.protocol === "file:" ? "local" : "server",
     tab: "music",
+    route: "open",
     layerTab: "all",
     paletteType: "kick",
     sectionEnergy: "mid",
@@ -223,6 +224,7 @@
       scene_notes: [],
       storyboard_ops: [],
       beat_ops: [],
+      chart_ops: [],
     };
   }
 
@@ -351,7 +353,7 @@
       }
     });
     lyrics.sort((a, b) => a.start - b.start);
-    let sections = clone(amap.sections);
+    let sections = state.route === "manual" ? [] : clone(amap.sections);
     if (Array.isArray(state.edits.sections)) sections = clone(state.edits.sections);
     (state.edits.ops || []).forEach((op) => {
       if (op.kind !== "section") return;
@@ -388,6 +390,11 @@
     });
     beatTimes.sort((a, b) => a - b);
     downTimes.sort((a, b) => a - b);
+    let barTimes = [];
+    const grid = timingGrid();
+    beatTimes = grid.beats;
+    barTimes = grid.bars;
+    if (state.route === "manual") downTimes = [];
     const shots = assignShots(state.storyboard).shots.slice();
     const shotBy = {};
     shots.forEach((s) => {
@@ -414,7 +421,9 @@
       sceneNotes: state.edits.scene_notes || [],
       beats: beatTimes,
       downbeats: downTimes,
+      bars: barTimes,
     };
+    if (state.route === "manual") state.view.events = [];
     state.view.events.sort((a, b) => a.t - b.t);
     state.view.shots.sort((a, b) => a.start - b.start);
   }
@@ -427,6 +436,35 @@
     (amap.sections || []).forEach((s) => ends.push(Number(s.end || 0)));
     (amap.events || []).forEach((e) => ends.push(Number(e.t || 0)));
     return Math.max(8, ...(ends.length ? ends : [8]));
+  }
+
+  function timingPoints() {
+    if (state.edits.timing_points && state.edits.timing_points.length) return state.edits.timing_points;
+    const bpm = Number((state.amap && state.amap.bpm) || 120);
+    const detected = (state.amap && state.amap.beats) || [];
+    const offset = detected.length ? Number(detected[0]) : 0;
+    return [{ id: "tp:0", bpm: bpm, offset: offset, meter: 4 }];
+  }
+
+  function timingGrid() {
+    const points = timingPoints().slice().sort((a, b) => Number(a.offset) - Number(b.offset));
+    const dur = durationOf();
+    const beatsOut = [];
+    const bars = [];
+    points.forEach((point, i) => {
+      const bpm = Math.max(1, Number(point.bpm) || 120);
+      const meter = Math.max(1, Number(point.meter) || 4);
+      const step = 60 / bpm;
+      const start = Number(point.offset) || 0;
+      const end = i + 1 < points.length ? Number(points[i + 1].offset) : dur + step;
+      let n = 0;
+      for (let t = start; t < end - 1e-6; t += step) {
+        beatsOut.push(Number(t.toFixed(4)));
+        if (n % meter === 0) bars.push(Number(t.toFixed(4)));
+        n += 1;
+      }
+    });
+    return { beats: beatsOut, bars: bars };
   }
 
   function beats() {
@@ -566,6 +604,8 @@
     state.storyboard = (await fetchJson("storyboard.json")) || { schema_version: 1, shots: [] };
     const edits = await fetchJson("edits.json");
     state.edits = edits ? Object.assign(emptyEdits(), edits) : emptyEdits();
+    const chartsFile = await fetchJson("charts.json");
+    state.chartsBase = chartsFile && chartsFile.charts ? chartsFile.charts : null;
     const master = (meta.media && meta.media.master) || "";
     if (master) await loadAudioFromUrl("/media/" + master);
     const stems = (meta.media && meta.media.stems) || [];
@@ -620,6 +660,7 @@
     state.amap = state.files["audio-map.json"];
     state.storyboard = state.files["storyboard.json"] || { schema_version: 1, shots: [] };
     state.edits = state.files["edits.json"] ? Object.assign(emptyEdits(), state.files["edits.json"]) : emptyEdits();
+    state.chartsBase = state.files["charts.json"] && state.files["charts.json"].charts ? state.files["charts.json"].charts : null;
     const audioName = currentAudioName();
     if (audioName && state.blobs[audioName]) await loadAudioFromBlob(state.blobs[audioName]);
     state.stemPeaks = {};
@@ -658,6 +699,9 @@
     renderInspector();
     renderShotList();
     restoreLayerTab();
+    ensureTimingPoints();
+    applyView();
+    if (window.EditorMania) window.EditorMania.refresh();
     refreshCount("Loaded");
     state.dirty = false;
     $("dirty").textContent = "";
@@ -691,25 +735,25 @@
     const tall = tab !== "all";
     const show = (id) => tab === "all" || tab === id || (id === "bookmarks" && tab === "marks") || (id === "notes" && tab === "marks");
     if (show("beats") && (tab !== "all" || state.filters.beats)) {
-      rows.push({ id: "beats", h: tall ? 64 : LANE_H.beats, label: "Beats" });
-      if (tall) rows.push({ id: "downbeats", h: 36, label: "Downbeats" });
+      rows.push({ id: "beats", h: tall ? 64 : LANE_H.beats, label: "Grid" });
+      if (tall && state.route !== "manual") rows.push({ id: "downbeats", h: 36, label: "Downbeats" });
     }
     if (show("sections") && (tab !== "all" || state.filters.sections)) rows.push({ id: "sections", h: tall ? 72 : LANE_H.sections, label: "Sections" });
     if (show("lyrics") && (tab !== "all" || state.filters.lyrics)) {
       rows.push({ id: "lyrics", h: tall ? 56 : LANE_H.lyrics, label: "Lines" });
       rows.push({ id: "words", h: tall ? 48 : LANE_H.words, label: "Words" });
     }
-    if (show("drums") && (tab !== "all" || state.filters.drums)) {
+    if (state.route !== "manual" && show("drums") && (tab !== "all" || state.filters.drums)) {
       if (tall) {
         [["kick", "Kick"], ["snare", "Snare"], ["hat", "Hat"], ["tom", "Tom"], ["crash", "Cymbal"], ["other", "Other"]].forEach((pair) => {
           rows.push({ id: "drum:" + pair[0], h: 32, label: pair[1] });
         });
       } else rows.push({ id: "drums", h: LANE_H.drums, label: "Drums" });
     }
-    if (show("fills") && (tab !== "all" || state.filters.fills)) rows.push({ id: "fills", h: tall ? 64 : LANE_H.fills, label: "Fills" });
-    if (show("gaps") && (tab !== "all" || state.filters.gaps)) rows.push({ id: "gaps", h: tall ? 56 : LANE_H.gaps, label: "Gaps" });
-    if (show("chart") && (tab !== "all" || state.filters.chart)) rows.push({ id: "chart", h: tall ? 56 : LANE_H.chart, label: "Chart" });
-    if (show("chops") && (tab !== "all" || state.filters.chops)) rows.push({ id: "chops", h: tall ? 56 : LANE_H.chops, label: "Chops" });
+    if (state.route !== "manual" && show("fills") && (tab !== "all" || state.filters.fills)) rows.push({ id: "fills", h: tall ? 64 : LANE_H.fills, label: "Fills" });
+    if (state.route !== "manual" && show("gaps") && (tab !== "all" || state.filters.gaps)) rows.push({ id: "gaps", h: tall ? 56 : LANE_H.gaps, label: "Gaps" });
+    if (state.route !== "manual" && show("chart") && (tab !== "all" || state.filters.chart)) rows.push({ id: "chart", h: tall ? 56 : LANE_H.chart, label: "Chart" });
+    if (state.route !== "manual" && show("chops") && (tab !== "all" || state.filters.chops)) rows.push({ id: "chops", h: tall ? 56 : LANE_H.chops, label: "Chops" });
     if (show("bookmarks") && (tab !== "all" || state.filters.bookmarks)) rows.push({ id: "bookmarks", h: tall ? 40 : LANE_H.bookmarks, label: "Marks" });
     if (show("notes") && (tab !== "all" || state.filters.notes)) rows.push({ id: "notes", h: tall ? 40 : LANE_H.notes, label: "Notes" });
     if (tab === "all" && state.filters.shots) rows.push({ id: "shots", h: LANE_H.shots, label: "Shots" });
@@ -842,6 +886,12 @@
       rctx.fillRect(x, 18, 1, 10);
       rctx.fillText(fmt(t), x + 3, 14);
     }
+    timingPoints().forEach((point) => {
+      const x = xOf(Number(point.offset) || 0);
+      rctx.fillStyle = "#c45c4a";
+      rctx.fillRect(x, 0, 2, 28);
+      rctx.fillText(String(Math.round(Number(point.bpm) || 0)), x + 4, 26);
+    });
     if (state.loop && state.loopOn) {
       rctx.fillStyle = "rgba(74,158,196,0.55)";
       rctx.fillRect(xOf(state.loop[0]), 20, Math.max(2, (state.loop[1] - state.loop[0]) * state.pxPerSec), 8);
@@ -1036,8 +1086,14 @@
   function drawBeats(ctx, y, h, downsOnly) {
     const downList = (state.view && state.view.downbeats) || (state.amap && state.amap.downbeats) || [];
     const downs = new Set(downList.map((t) => Number(t).toFixed(3)));
+    const bars = new Set(((state.view && state.view.bars) || []).map((t) => Number(t).toFixed(3)));
     const times = downsOnly ? downList : beats();
     times.forEach((t) => {
+      if (!downsOnly && bars.has(Number(t).toFixed(3))) {
+        ctx.fillStyle = "#ece6da";
+        ctx.fillRect(xOf(t), y + 2, 2, h - 4);
+        return;
+      }
       const x = xOf(t);
       const down = downs.has(Number(t).toFixed(3));
       if (downsOnly && !down) return;
@@ -1429,41 +1485,120 @@
     refreshCount("Moved " + items.length);
   }
 
+  function clipboardPayload(items) {
+    const chart = window.EditorMania && window.EditorMania.active ? window.EditorMania.active() : null;
+    return {
+      kind: "editor-clipboard",
+      chart_id: chart ? chart.id : "",
+      keys: chart ? chart.keys : 0,
+      lanes: chart ? chart.lanes || [] : [],
+      items: items.map((s) => ({ kind: s.kind, chart: s.chart || "", item: clone(s.item) })),
+    };
+  }
+
+  function writeSystemClipboard(payload) {
+    const text = JSON.stringify(payload);
+    try {
+      sessionStorage.setItem("editor-clipboard", text);
+    } catch (err) {
+      /* session storage may be blocked */
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+  }
+
+  function readSystemClipboard() {
+    try {
+      const raw = sessionStorage.getItem("editor-clipboard");
+      if (raw) return JSON.parse(raw);
+    } catch (err) {
+      /* ignore */
+    }
+    return null;
+  }
+
   function copySelection(cut) {
     const items = selectionList();
     if (!items.length) return;
-    state.clipboard = items.map((s) => ({ kind: s.kind, item: clone(s.item) }));
+    state.clipboard = clipboardPayload(items);
+    writeSystemClipboard(state.clipboard);
     if (cut) deleteSelected();
     else refreshCount("Copied " + items.length);
   }
 
-  function pasteSelection() {
-    if (!state.clipboard || !state.clipboard.length) return;
+  function pasteSelection(laneShift, duplicate) {
+    const payload = state.clipboard || readSystemClipboard();
+    if (!payload || !payload.items || !payload.items.length) return;
+    state.clipboard = payload;
     pushUndo();
-    const origin = Math.min.apply(null, state.clipboard.map((c) => markTime(c.item)));
-    const dest = snapTime(playheadTime());
+    const origin = Math.min.apply(null, payload.items.map((c) => markTime(c.item)));
+    let dest = snapTime(playheadTime());
+    if (duplicate) {
+      const end = Math.max.apply(null, payload.items.map((c) => markEnd(c.item)));
+      dest = snapTime(end);
+    }
     const delta = dest - origin;
+    const target = window.EditorMania && window.EditorMania.active ? window.EditorMania.active() : null;
+    if (target && payload.keys && payload.keys !== target.keys) {
+      refreshCount("Key counts differ: " + payload.keys + " to " + target.keys);
+    }
+    const shift = Number(laneShift || 0);
     const added = [];
-    state.clipboard.forEach((c) => {
-      if (c.kind === "event") {
+    payload.items.forEach((c) => {
+      const data = clone(c.item);
+      if (c.kind === "chart_note" && target) {
+        const id = uid("cn");
+        const from = { lanes: payload.lanes || [], keys: payload.keys || target.keys };
+        let lane = window.EditorCharts ? window.EditorCharts.mapLane(data, from, target) : data.lane || 0;
+        lane = Math.max(0, Math.min(target.keys - 1, lane + shift));
+        const dur = data.end != null ? Number(data.end) - Number(data.t) : null;
+        data.id = id;
+        data.t = Math.max(0, Number(data.t) + delta);
+        data.lane = lane;
+        data.end = dur == null ? null : data.t + dur;
+        data.source = "human";
+        state.edits.chart_ops = state.edits.chart_ops || [];
+        state.edits.chart_ops.push({ op: "add", chart: target.id, id: id, data: data });
+        added.push({ kind: "chart_note", id: id, chart: target.id });
+      } else if (c.kind === "event") {
         const id = uid("usr");
-        const data = clone(c.item);
         data.id = id;
         data.t = Math.max(0, Number(data.t) + delta);
         data.source = "human";
         state.edits.ops.push({ op: "add", kind: "event", id, data });
         added.push({ kind: "event", id });
       } else if (c.kind === "bookmark") {
-        const item = { id: uid("bm"), t: Math.max(0, Number(c.item.t) + delta), label: c.item.label || "mark" };
+        const item = { id: uid("bm"), t: Math.max(0, Number(data.t) + delta), label: data.label || "mark" };
         state.edits.bookmarks.push(item);
         added.push({ kind: "bookmark", id: item.id });
       } else if (c.kind === "note") {
-        const item = { id: uid("nt"), t: Math.max(0, Number(c.item.t) + delta), text: c.item.text || "note" };
+        const item = { id: uid("nt"), t: Math.max(0, Number(data.t) + delta), text: data.text || "note" };
         state.edits.notes.push(item);
         added.push({ kind: "note", id: item.id });
+      } else if (c.kind === "beat") {
+        state.edits.beat_ops = state.edits.beat_ops || [];
+        const t = Math.max(0, Number(data.t) + delta);
+        state.edits.beat_ops.push({ op: "add", kind: c.item.down ? "downbeat" : "beat", t: t });
+        added.push({ kind: "beat", id: "beat:" + t.toFixed(3) });
+      } else if (c.kind === "section" || c.kind === "lyric_line") {
+        const id = uid(c.kind === "section" ? "sec" : "ly");
+        const dur = markEnd(data) - markTime(data);
+        data.id = id;
+        data.start = Math.max(0, Number(data.start) + delta);
+        data.end = data.start + dur;
+        state.edits.ops.push({ op: "add", kind: c.kind, id: id, data: data });
+        added.push({ kind: c.kind, id: id });
+      } else if (c.kind === "lyric_word") {
+        const id = uid("wd");
+        const dur = markEnd(data) - markTime(data);
+        data.id = id;
+        data.start = Math.max(0, Number(data.start) + delta);
+        data.end = data.start + dur;
+        state.edits.ops.push({ op: "add", kind: "lyric_word", id: id, data: data });
+        added.push({ kind: "lyric_word", id: id });
       } else if (c.kind === "shot") {
         const id = uid("shot");
-        const data = clone(c.item);
         const dur = markEnd(data) - markTime(data);
         data.id = id;
         data.start = Math.max(0, Number(data.start) + delta);
@@ -1474,7 +1609,8 @@
     });
     markDirty();
     applyView();
-    setSelection(added.map((a) => findSelected(a.kind, a.id)).filter(Boolean));
+    if (window.EditorMania) window.EditorMania.refresh();
+    setSelection(added.map((a) => findSelected(a.kind, a.id) || a).filter((a) => a && a.id));
     draw();
     renderInspector();
     renderShotList();
@@ -1953,6 +2089,14 @@
       const t = Number(String(id).replace("beat:", ""));
       return { kind, id, item: { t } };
     }
+    if (kind === "chart_note") {
+      const charts = state.charts || [];
+      for (const chart of charts) {
+        const item = (chart.notes || []).find((n) => n.id === id);
+        if (item) return { kind, id, item, chart: chart.id };
+      }
+      return null;
+    }
     if (kind === "section") {
       const item = state.view.sections.find((e) => e.id === id);
       return item ? { kind, id, item } : null;
@@ -2099,6 +2243,9 @@
       else if (sel.kind === "beat") {
         state.edits.beat_ops = state.edits.beat_ops || [];
         state.edits.beat_ops.push({ op: "remove", kind: sel.down ? "downbeat" : "beat", t: sel.item.t });
+      } else if (sel.kind === "chart_note") {
+        state.edits.chart_ops = state.edits.chart_ops || [];
+        state.edits.chart_ops.push({ op: "remove", chart: sel.chart, id: sel.id });
       }
     });
     clearSelection();
@@ -2163,6 +2310,9 @@
   async function saveEdits() {
     const payload = stampEdits();
     await saveNamed("edits.json", JSON.stringify(payload, null, 2) + "\n");
+    if (state.charts) {
+      await saveNamed("charts.json", JSON.stringify({ schema_version: 1, route: state.route, timing_points: state.edits.timing_points || [], charts: state.charts }, null, 2) + "\n");
+    }
     if (payload.scene_notes && payload.scene_notes.length) {
       await saveNamed("scene-notes.json", JSON.stringify({ schema_version: 1, notes: payload.scene_notes }, null, 2) + "\n");
     }
@@ -2305,6 +2455,8 @@
       notes: edits.notes,
       scene_notes: edits.scene_notes,
       storyboard_ops: edits.storyboard_ops,
+      charts: state.charts || [],
+      chart_ops: edits.chart_ops || [],
     };
   }
 
@@ -2323,6 +2475,7 @@
       "Do not retouch shots or events that were not edited.",
       "Rerun qa_sync.py on the merged audio-map before rendering.",
       "Export layers: " + picked.layers.join(", ") + " (" + picked.scope + ").",
+      "Charts: " + ((state.charts || []).map((c) => c.name + " [" + (c.tags || []).join(",") + "] lanes " + (c.lanes || []).join("/")).join("; ") || "(none)"),
       "",
       "Changes:",
       changes.length ? changes.join("\n") : "- (no edits recorded)",
@@ -2718,15 +2871,155 @@
     menu.style.top = y + "px";
   }
 
+  function ensureTimingPoints() {
+    if (!state.edits.timing_points || !state.edits.timing_points.length) {
+      state.edits.timing_points = timingPoints();
+    }
+  }
+
+  function selectedTimingPoint() {
+    ensureTimingPoints();
+    const id = state.timingSel || state.edits.timing_points[0].id;
+    return state.edits.timing_points.find((p) => p.id === id) || state.edits.timing_points[0];
+  }
+
+  function commitTiming() {
+    markDirty();
+    applyView();
+    draw();
+    renderTimingTab();
+  }
+
+  function renderTimingTab() {
+    const table = $("tp-table");
+    if (!table) return;
+    ensureTimingPoints();
+    table.innerHTML = "<tr><th>Time</th><th>BPM</th><th>Meter</th><th>Notes</th></tr>";
+    state.edits.timing_points.forEach((point) => {
+      const tr = document.createElement("tr");
+      if (point.id === (state.timingSel || state.edits.timing_points[0].id)) tr.className = "is-on";
+      tr.addEventListener("click", () => {
+        state.timingSel = point.id;
+      });
+      [["offset", point.offset], ["bpm", point.bpm], ["meter", point.meter || 4], ["note", point.note || ""]].forEach((pair) => {
+        const td = document.createElement("td");
+        const input = document.createElement("input");
+        input.value = pair[1];
+        input.addEventListener("change", () => {
+          pushUndo();
+          point[pair[0]] = pair[0] === "note" ? input.value : Number(input.value);
+          commitTiming();
+        });
+        td.appendChild(input);
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    });
+    const list = $("bm-list");
+    list.innerHTML = "";
+    (state.edits.bookmarks || []).forEach((bm) => {
+      const row = document.createElement("div");
+      const name = document.createElement("input");
+      name.value = bm.label || "";
+      name.addEventListener("change", () => {
+        pushUndo();
+        bm.label = name.value;
+        markDirty();
+      });
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.textContent = fmt(bm.t);
+      jump.addEventListener("click", () => seek(bm.t));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete";
+      del.addEventListener("click", () => {
+        pushUndo();
+        state.edits.bookmarks = state.edits.bookmarks.filter((b) => b.id !== bm.id);
+        markDirty();
+        applyView();
+        renderTimingTab();
+      });
+      row.appendChild(jump);
+      row.appendChild(name);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+
+  function bindTimingTab() {
+    if (!$("tp-add")) return;
+    $("tp-add").addEventListener("click", () => {
+      pushUndo();
+      ensureTimingPoints();
+      const cur = selectedTimingPoint();
+      const point = { id: uid("tp"), offset: playheadTime(), bpm: cur.bpm, meter: cur.meter || 4, note: "" };
+      state.edits.timing_points.push(point);
+      state.timingSel = point.id;
+      commitTiming();
+    });
+    $("tp-here").addEventListener("click", () => {
+      pushUndo();
+      selectedTimingPoint().offset = playheadTime();
+      commitTiming();
+    });
+    $("tp-nudge-back").addEventListener("click", () => {
+      pushUndo();
+      selectedTimingPoint().offset = Number(selectedTimingPoint().offset) - 0.001;
+      commitTiming();
+    });
+    $("tp-nudge-fwd").addEventListener("click", () => {
+      pushUndo();
+      selectedTimingPoint().offset = Number(selectedTimingPoint().offset) + 0.001;
+      commitTiming();
+    });
+    $("tp-delete").addEventListener("click", () => {
+      ensureTimingPoints();
+      if (state.edits.timing_points.length < 2) return;
+      pushUndo();
+      const id = selectedTimingPoint().id;
+      state.edits.timing_points = state.edits.timing_points.filter((p) => p.id !== id);
+      state.timingSel = state.edits.timing_points[0].id;
+      commitTiming();
+    });
+    $("tp-tap").addEventListener("click", () => {
+      const now = performance.now();
+      state.tapTimes = state.tapTimes || [];
+      if (state.tapTimes.length && now - state.tapTimes[state.tapTimes.length - 1] > 2000) state.tapTimes = [];
+      state.tapTimes.push(now);
+      if (state.tapTimes.length >= 2) {
+        const gaps = [];
+        for (let i = 1; i < state.tapTimes.length; i++) gaps.push(state.tapTimes[i] - state.tapTimes[i - 1]);
+        const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+        const bpm = Math.round(60000 / avg);
+        $("tp-tap-readout").textContent = bpm + " BPM";
+        pushUndo();
+        selectedTimingPoint().bpm = bpm;
+        commitTiming();
+      }
+    });
+    $("bm-add").addEventListener("click", () => {
+      addBookmark();
+      renderTimingTab();
+    });
+  }
+
   function setTab(tab) {
     state.tab = tab;
     $("tab-music").classList.toggle("is-on", tab === "music");
     $("tab-scene").classList.toggle("is-on", tab === "scene");
+    if ($("tab-timing")) $("tab-timing").classList.toggle("is-on", tab === "timing");
     $("tab-music").setAttribute("aria-pressed", tab === "music" ? "true" : "false");
     $("tab-scene").setAttribute("aria-pressed", tab === "scene" ? "true" : "false");
+    if ($("tab-timing")) $("tab-timing").setAttribute("aria-pressed", tab === "timing" ? "true" : "false");
     $("timeline").classList.toggle("is-scene", tab === "scene");
+    $("timeline").classList.toggle("is-timing", tab === "timing");
     $("shot-panel").hidden = tab !== "scene";
+    if ($("timing-panel")) $("timing-panel").hidden = tab !== "timing";
     if ($("layer-chrome")) $("layer-chrome").hidden = tab !== "music";
+    if ($("chart-panel")) $("chart-panel").hidden = tab !== "music";
+    if ($("lane-scroll")) $("lane-scroll").hidden = tab === "timing";
+    if (tab === "timing") renderTimingTab();
     renderLayerChrome();
     if (tab === "scene") $("shot-panel").style.height = state.shotSplit + "px";
     draw();
@@ -2924,6 +3217,24 @@
   function bind() {
     fillFilters();
     renderLayerChrome();
+    function chooseRoute(route) {
+      state.route = route;
+      if ($("route-label")) $("route-label").textContent = "Route: " + route;
+      if (state.amap) {
+        if (route === "manual") {
+          state.chartsBase = [];
+          state.edits.timing_points = timingPoints();
+        } else if (route === "auto") {
+          state.chartsBase = null;
+        }
+        applyView();
+        if (window.EditorMania) window.EditorMania.refresh();
+        draw();
+      }
+    }
+    if ($("route-manual")) $("route-manual").addEventListener("click", () => chooseRoute("manual"));
+    if ($("route-auto")) $("route-auto").addEventListener("click", () => chooseRoute("auto"));
+    if ($("route-open")) $("route-open").addEventListener("click", () => chooseRoute("open"));
     $("btn-play").addEventListener("click", playPause);
     $("rate").addEventListener("change", () => {
       state.rate = Number($("rate").value);
@@ -2957,7 +3268,9 @@
     $("export-go").addEventListener("click", () => finishExport().catch((e) => setStatus(String(e.message || e))));
     $("btn-copy-prompt").addEventListener("click", () => copyPrompt().catch((e) => setStatus(String(e.message || e))));
     $("tab-music").addEventListener("click", () => setTab("music"));
+    $("tab-timing").addEventListener("click", () => setTab("timing"));
     $("tab-scene").addEventListener("click", () => setTab("scene"));
+    bindTimingTab();
     $("btn-add-event").addEventListener("click", () => addEvent());
     $("btn-add-bookmark").addEventListener("click", addBookmark);
     $("btn-add-note").addEventListener("click", addNote);
@@ -3392,11 +3705,16 @@
         copySelection(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
         e.preventDefault();
-        pasteSelection();
+        let shift = 0;
+        if (e.shiftKey) {
+          const raw = window.prompt("Lane shift", "1");
+          shift = Number(raw || 0);
+        }
+        pasteSelection(shift, false);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
         copySelection(false);
-        pasteSelection();
+        pasteSelection(0, true);
       } else if (e.key === "Q" && e.shiftKey && !e.ctrlKey && !e.metaKey) {
         quantizeSelection();
       } else if (e.key === "Delete" || e.key === "Backspace") {
