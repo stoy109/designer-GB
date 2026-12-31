@@ -8,6 +8,8 @@ Auto detection still misses hits. The editor keeps auto output and lets a person
 
 [Moonscraper](https://raw.githubusercontent.com/FireFox2000000/Moonscraper-Chart-Editor/master/Moonscraper%20Chart%20Editor/Assets/Documentation/Moonscraper%20Chart%20Editor%20Manual.pdf) shows a waveform, section markers that jump the chart, Space play, metronome on `M`, and arrow-key step by snap. [ArrowVortex](https://arrowvortex.ddrnl.com/guide.html) uses Space, Left/Right snap, Up/Down cursor, waveform, beat tick, and note tick. [Quaver](https://quavergame.com/docs/editor/editor_keybinds) uses Space, `Ctrl+B` bookmarks ([v1.2 notes](https://store.steampowered.com/news/app/980610/view/3655285941429745092)), `Ctrl+Plus/Minus` rate, PageUp/Down zoom. Etterna practice sets a bookmark or loop on the density graph ([0.67 notes](https://forums.etternaonline.com/t/etterna-0-67-0-released/912)).
 
+[Rhythm Doctor Level Editor](https://wiki.rhythm.cafe/page/Level_Editor) is bar/beat based: the timeline is clicked to place events, bar numbers jump playback, and the preview refreshes when playback starts again. [Set Crotchets Per Bar](https://wiki.rhythm.cafe/page/Set_Crotchets_Per_Bar) sets how many beats make a bar. [Set Play Style](https://wiki.rhythm.cafe/page/Set_Play_Style) can loop the current bar until another event overrides it. osu! [Compose](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Compose) keeps beat snap on the timeline. This editor copies that: loop in/out snap to beats, bar presets use downbeats, and the loop is drawn on the ruler and the minimap.
+
 [Aegisub timing](https://aegisub.org/docs/latest/timing/) drags line edges on a waveform; `S` plays the selection. [Subtitle Edit](https://subtitleedit.github.io/subtitleedit/features/audio-visualizer.html) overlays cue bars, drags start/end edges, Alt+wheel zooms.
 
 [REAPER](https://dlx.reaper.fm/userguide/ReaperUserGuide786c.pdf) markers (`M`) and regions (`Shift+R`) are named, coloured, and jumped with `[` / `]`. Item notes sit on the clip.
@@ -19,7 +21,7 @@ Auto detection still misses hits. The editor keeps auto output and lets a person
 - Waveform, optional stem lanes, beat/downbeat grid, snap 1/1 1/2 1/4 1/8 and triplets
 - Filterable lanes: sections, lyrics (drag edges), drums, fills/bursts/gaps/releases, chart, chops
 - Bookmarks and free-text notes; miss / false-positive flags
-- Play, seek, rate 0.25–1x, hit-sound ticks, loop region
+- Play, seek, rate 0.25–1x, hit-sound ticks, beat-snapped loop region
 - Scene tab: shot intent, camera, effects, notes for the builder, synced preview
 - Layered `edits.json`; never overwrite auto files
 

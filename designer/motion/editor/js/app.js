@@ -576,6 +576,13 @@
       rctx.fillRect(x, 18, 1, 10);
       rctx.fillText(fmt(t), x + 3, 14);
     }
+    if (state.loop && state.loopOn) {
+      rctx.fillStyle = "rgba(74,158,196,0.55)";
+      rctx.fillRect(xOf(state.loop[0]), 20, Math.max(2, (state.loop[1] - state.loop[0]) * state.pxPerSec), 8);
+      rctx.fillStyle = "#4a9ec4";
+      rctx.fillRect(xOf(state.loop[0]), 0, 2, 28);
+      rctx.fillRect(xOf(state.loop[1]), 0, 2, 28);
+    }
     if (!state.view) return;
     let y = 0;
     rows.forEach((row) => {
@@ -656,12 +663,142 @@
     ctx.fillRect(x0, 0, Math.max(4, x1 - x0), 56);
     ctx.strokeStyle = "#d06a3a";
     ctx.strokeRect(x0 + 0.5, 0.5, Math.max(4, x1 - x0) - 1, 55);
+    if (state.loop && state.loopOn) {
+      const lx0 = (state.loop[0] / dur) * width;
+      const lx1 = (state.loop[1] / dur) * width;
+      ctx.fillStyle = "rgba(74,158,196,0.28)";
+      ctx.fillRect(lx0, 40, Math.max(2, lx1 - lx0), 16);
+    }
     const px = (state.time / dur) * width;
     ctx.strokeStyle = "#ece6da";
     ctx.beginPath();
     ctx.moveTo(px, 0);
     ctx.lineTo(px, 56);
     ctx.stroke();
+  }
+
+  function nearestEvent(t) {
+    if (!state.view) return null;
+    let best = null;
+    let bestD = 0.08;
+    (state.view.events || []).forEach((ev) => {
+      const d = Math.abs((ev.t || 0) - t);
+      if (d < bestD) {
+        bestD = d;
+        best = ev;
+      }
+    });
+    return best;
+  }
+
+  function beatIndexAt(t) {
+    const b = beats();
+    if (!b.length) return 0;
+    let idx = 0;
+    for (let i = 0; i < b.length; i++) {
+      if (b[i] <= t + 1e-4) idx = i;
+      else break;
+    }
+    return idx;
+  }
+
+  function barStartIndex(idx) {
+    const b = beats();
+    const downs = state.amap && state.amap.downbeats ? state.amap.downbeats : [];
+    if (!downs.length) return Math.floor(idx / 4) * 4;
+    let start = 0;
+    for (let i = 0; i < b.length; i++) {
+      if (downs.some((d) => Math.abs(d - b[i]) < 0.02) && b[i] <= b[idx] + 1e-4) start = i;
+    }
+    return start;
+  }
+
+  function setLoopRange(a, b, enable) {
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    if (hi - lo < 0.02) return;
+    state.loop = [lo, hi];
+    if (enable !== false) state.loopOn = true;
+    const btn = $("btn-loop");
+    if (btn) btn.textContent = state.loopOn ? "Loop on" : "Loop";
+    draw();
+  }
+
+  function setLoopEdge(which) {
+    const t = snapBeat(playheadTime());
+    if (!state.loop) state.loop = [t, t + beatLen()];
+    if (which === "in") state.loop[0] = t;
+    else state.loop[1] = Math.max(t, state.loop[0] + 0.02);
+    if (state.loop[1] <= state.loop[0]) state.loop[1] = state.loop[0] + beatLen();
+    state.loopOn = true;
+    $("btn-loop").textContent = "Loop on";
+    draw();
+  }
+
+  function toggleLoop() {
+    if (!state.loop) loopPreset("bar");
+    else {
+      state.loopOn = !state.loopOn;
+      $("btn-loop").textContent = state.loopOn ? "Loop on" : "Loop";
+      draw();
+    }
+  }
+
+  function beatLen() {
+    const b = beats();
+    return b.length > 1 ? b[1] - b[0] : 0.5;
+  }
+
+  function snapBeat(t) {
+    const b = beats();
+    if (!b.length) return Math.max(0, t);
+    let best = b[0];
+    b.forEach((bt) => {
+      if (Math.abs(bt - t) < Math.abs(best - t)) best = bt;
+    });
+    return best;
+  }
+
+  function loopPreset(kind) {
+    const b = beats();
+    const t = playheadTime();
+    const idx = beatIndexAt(t);
+    if (kind === "beat") {
+      const start = b[idx] != null ? b[idx] : t;
+      const end = b[idx + 1] != null ? b[idx + 1] : start + beatLen();
+      setLoopRange(start, end);
+      return;
+    }
+    if (kind === "bar" || kind === "2bars" || kind === "4bars") {
+      const bars = kind === "bar" ? 1 : kind === "2bars" ? 2 : 4;
+      const startIdx = barStartIndex(idx);
+      const start = b[startIdx] != null ? b[startIdx] : t;
+      let endIdx = startIdx;
+      let seen = 0;
+      const downs = new Set((state.amap.downbeats || []).map((d) => Number(d).toFixed(3)));
+      for (let i = startIdx + 1; i < b.length; i++) {
+        if (downs.size ? downs.has(Number(b[i]).toFixed(3)) : i % 4 === 0) {
+          seen += 1;
+          if (seen >= bars) {
+            endIdx = i;
+            break;
+          }
+        }
+        endIdx = i;
+      }
+      const end = b[endIdx] != null ? b[endIdx] : start + beatLen() * 4 * bars;
+      setLoopRange(start, end > start ? end : start + beatLen() * 4 * bars);
+      return;
+    }
+    const sel = state.selected;
+    if (!sel || !sel.item) return;
+    if (sel.item.start != null) setLoopRange(sel.item.start, sel.item.end || sel.item.start + beatLen());
+    else if (sel.item.t != null) {
+      const i = beatIndexAt(sel.item.t);
+      const start = b[i] != null ? b[i] : sel.item.t;
+      const end = b[i + 1] != null ? b[i + 1] : start + beatLen();
+      setLoopRange(start, end);
+    }
   }
 
   function drawBeats(ctx, y, h) {
@@ -1153,10 +1290,23 @@
     }
     markDirty();
     applyView();
+    if (sel.kind === "event" && key === "type") revealLaneForType(String(value));
     const next = findSelected(sel.kind, sel.id);
     state.selected = next;
     draw();
     renderInspector();
+    renderShotList();
+  }
+
+  function revealLaneForType(typ) {
+    if (["kick", "snare", "hat", "crash", "tom"].indexOf(typ) >= 0) state.filters.drums = true;
+    else if (typ === "fill_hit" || typ === "fill_release" || typ === "burst") state.filters.fills = true;
+    else if (typ === "gap" || typ === "gap_shot" || typ === "dropout") state.filters.gaps = true;
+    else if (String(typ).indexOf("chart") === 0) state.filters.chart = true;
+    else if (typ === "untranscribed_vocal" || typ === "vocal_chop") state.filters.chops = true;
+    else if (typ === "lyric") state.filters.lyrics = true;
+    else if (typ === "section" || typ === "drop") state.filters.sections = true;
+    fillFilters();
   }
 
   function findSelected(kind, id) {
@@ -1198,10 +1348,16 @@
     setStatus(flag === "miss" ? "Marked miss" : "Marked false positive");
   }
 
+  function playheadTime() {
+    if (state.playing && audio && !audio.paused) return audio.currentTime || state.time || 0;
+    return state.time || 0;
+  }
+
   function addEvent(atTime, typ) {
     if (!state.amap) return;
     pushUndo();
-    const t = snapTime(atTime == null ? state.time : atTime);
+    const raw = typeof atTime === "number" && isFinite(atTime) ? atTime : playheadTime();
+    const t = snapTime(raw);
     const id = uid("usr");
     state.edits.ops.push({
       op: "add",
@@ -1218,7 +1374,7 @@
 
   function addBookmark() {
     pushUndo();
-    const item = { id: uid("bm"), t: state.time, label: "mark" };
+    const item = { id: uid("bm"), t: snapTime(playheadTime()), label: "mark" };
     state.edits.bookmarks.push(item);
     markDirty();
     applyView();
@@ -1227,7 +1383,7 @@
 
   function addNote() {
     pushUndo();
-    const item = { id: uid("nt"), t: state.time, text: "note" };
+    const item = { id: uid("nt"), t: snapTime(playheadTime()), text: "note" };
     state.edits.notes.push(item);
     markDirty();
     applyView();
@@ -1237,7 +1393,7 @@
   function addShot() {
     pushUndo();
     const id = uid("shot");
-    const start = state.time;
+    const start = snapTime(playheadTime());
     state.edits.storyboard_ops.push({
       op: "add",
       id,
@@ -1354,8 +1510,107 @@
     return lines;
   }
 
-  function buildHandoff() {
-    const edits = stampEdits();
+  const EXPORT_LAYERS = [
+    ["beats", "Beats"],
+    ["sections", "Sections"],
+    ["lyrics", "Lyric timing"],
+    ["drums", "Drums"],
+    ["fills", "Fills / bursts"],
+    ["gaps", "Gaps / releases"],
+    ["chart", "Chart"],
+    ["chops", "Chops"],
+    ["bookmarks", "Bookmarks"],
+    ["notes", "Notes"],
+    ["shots", "Shots / scene notes"],
+  ];
+
+  function defaultExportChoice() {
+    return { layers: EXPORT_LAYERS.map((row) => row[0]), scope: "edited" };
+  }
+
+  function loadExportChoice() {
+    try {
+      const raw = localStorage.getItem("editor-export-layers");
+      if (!raw) return defaultExportChoice();
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.layers)) return defaultExportChoice();
+      return { layers: parsed.layers, scope: parsed.scope === "all" ? "all" : "edited" };
+    } catch (err) {
+      return defaultExportChoice();
+    }
+  }
+
+  function saveExportChoice(choice) {
+    localStorage.setItem("editor-export-layers", JSON.stringify(choice));
+  }
+
+  function openExportDialog(mode) {
+    state.exportMode = mode;
+    const choice = loadExportChoice();
+    const box = $("export-layers");
+    box.innerHTML = "";
+    EXPORT_LAYERS.forEach((row) => {
+      const label = document.createElement("label");
+      label.className = "check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = row[0];
+      input.checked = choice.layers.indexOf(row[0]) >= 0;
+      label.appendChild(input);
+      label.appendChild(document.createTextNode(" " + row[1]));
+      box.appendChild(label);
+    });
+    document.querySelectorAll("input[name=export-scope]").forEach((el) => {
+      el.checked = el.value === choice.scope;
+    });
+    $("export-dialog").showModal();
+  }
+
+  function readExportChoice() {
+    const layers = [];
+    $("export-layers").querySelectorAll("input").forEach((el) => {
+      if (el.checked) layers.push(el.value);
+    });
+    const scopeEl = document.querySelector("input[name=export-scope]:checked");
+    return { layers, scope: scopeEl ? scopeEl.value : "edited" };
+  }
+
+  function layerOfOp(op) {
+    const typ = (op.fields && op.fields.type) || (op.data && op.data.type) || "";
+    if (op.kind === "lyric_line" || op.kind === "lyric_word") return "lyrics";
+    if (op.kind === "section") return "sections";
+    if (["kick", "snare", "hat", "crash", "tom"].indexOf(typ) >= 0) return "drums";
+    if (typ === "fill_hit" || typ === "burst" || typ === "fill_release") return "fills";
+    if (typ === "gap" || typ === "gap_shot" || typ === "dropout") return "gaps";
+    if (String(typ).indexOf("chart") === 0) return "chart";
+    if (typ === "untranscribed_vocal" || typ === "vocal_chop") return "chops";
+    if (typ === "beat" || typ === "downbeat") return "beats";
+    return "drums";
+  }
+
+  function filterEdits(edits, choice) {
+    const allow = new Set(choice.layers);
+    const out = clone(edits);
+    out.ops = (edits.ops || []).filter((op) => allow.has(layerOfOp(op)));
+    out.bookmarks = allow.has("bookmarks") ? edits.bookmarks || [] : [];
+    out.notes = allow.has("notes") ? edits.notes || [] : [];
+    out.scene_notes = allow.has("shots") ? edits.scene_notes || [] : [];
+    out.storyboard_ops = allow.has("shots") ? edits.storyboard_ops || [] : [];
+    out.export_layers = choice.layers;
+    out.export_scope = choice.scope;
+    if (choice.scope === "all" && state.view) {
+      out.included = {
+        events: (state.view.events || []).filter((ev) => allow.has(layerOfOp({ data: ev, kind: "event" }))),
+        sections: allow.has("sections") ? state.view.sections || [] : [],
+        lyrics: allow.has("lyrics") ? state.view.lyrics || [] : [],
+        shots: allow.has("shots") ? state.view.shots || [] : [],
+      };
+    }
+    return out;
+  }
+
+  function buildHandoff(choice) {
+    const edits = filterEdits(stampEdits(), choice || loadExportChoice());
     return {
       schema_version: 1,
       kind: "motion-handoff",
@@ -1363,6 +1618,8 @@
       created_at: edits.updated_at,
       updated_at: edits.updated_at,
       audio: edits.audio,
+      export_layers: edits.export_layers,
+      export_scope: edits.export_scope,
       edits,
       bookmarks: edits.bookmarks,
       notes: edits.notes,
@@ -1371,8 +1628,13 @@
     };
   }
 
-  function buildPrompt() {
+  function buildPrompt(choice) {
+    const picked = choice || loadExportChoice();
+    const filtered = filterEdits(state.edits, picked);
+    const prev = state.edits;
+    state.edits = filtered;
     const changes = rebuildList();
+    state.edits = prev;
     return [
       "Load the designer skill motion workflow.",
       "Apply handoff.json with: python3 designer/motion/editor/apply_edits.py . --edits handoff.json",
@@ -1380,16 +1642,33 @@
       "Rebuild only the listed changes unless a scene note asks for more.",
       "Do not retouch shots or events that were not edited.",
       "Rerun qa_sync.py on the merged audio-map before rendering.",
+      "Export layers: " + picked.layers.join(", ") + " (" + picked.scope + ").",
       "",
       "Changes:",
       changes.length ? changes.join("\n") : "- (no edits recorded)",
     ].join("\n");
   }
 
-  async function exportHandoff() {
-    const handoff = buildHandoff();
+  async function finishExport() {
+    const choice = readExportChoice();
+    saveExportChoice(choice);
+    $("export-dialog").close();
+    if (state.exportMode === "prompt") {
+      $("prompt-text").value = buildPrompt(choice);
+      showPrompt();
+      await copyPrompt();
+      await saveNamed("handoff-prompt.txt", $("prompt-text").value + "\n");
+      return;
+    }
+    await exportHandoff(choice);
+  }
+
+  async function exportHandoff(choice) {
+    const picked = choice || loadExportChoice();
+    const handoff = buildHandoff(picked);
     await saveNamed("handoff.json", JSON.stringify(handoff, null, 2) + "\n");
-    const prompt = $("prompt-text").value || buildPrompt();
+    const prompt = buildPrompt(picked);
+    $("prompt-text").value = prompt;
     await saveNamed("handoff-prompt.txt", prompt + "\n");
     setStatus(state.mode === "server" ? "Wrote handoff.json" : "Downloaded handoff.json");
   }
@@ -1703,22 +1982,21 @@
     $("chk-hits").addEventListener("change", () => {
       state.hits = $("chk-hits").checked;
     });
-    $("btn-loop").addEventListener("click", () => {
-      if (!state.loop) state.loop = [Math.max(0, state.time - 1), state.time + 1];
-      state.loopOn = !state.loopOn;
-      $("btn-loop").textContent = state.loopOn ? "Loop on" : "Loop";
-      draw();
-    });
+    $("btn-loop").addEventListener("click", toggleLoop);
+    $("loop-beat").addEventListener("click", () => loopPreset("beat"));
+    $("loop-bar").addEventListener("click", () => loopPreset("bar"));
+    $("loop-2").addEventListener("click", () => loopPreset("2bars"));
+    $("loop-4").addEventListener("click", () => loopPreset("4bars"));
+    $("loop-sel").addEventListener("click", () => loopPreset("selection"));
     $("btn-save").addEventListener("click", () => saveEdits().catch((e) => setStatus(String(e.message || e))));
-    $("btn-export").addEventListener("click", () => exportHandoff().catch((e) => setStatus(String(e.message || e))));
-    $("btn-prompt").addEventListener("click", () => {
-      showPrompt();
-      copyPrompt().catch((e) => setStatus(String(e.message || e)));
-    });
+    $("btn-export").addEventListener("click", () => openExportDialog("json"));
+    $("btn-prompt").addEventListener("click", () => openExportDialog("prompt"));
+    $("export-cancel").addEventListener("click", () => $("export-dialog").close());
+    $("export-go").addEventListener("click", () => finishExport().catch((e) => setStatus(String(e.message || e))));
     $("btn-copy-prompt").addEventListener("click", () => copyPrompt().catch((e) => setStatus(String(e.message || e))));
     $("tab-music").addEventListener("click", () => setTab("music"));
     $("tab-scene").addEventListener("click", () => setTab("scene"));
-    $("btn-add-event").addEventListener("click", addEvent);
+    $("btn-add-event").addEventListener("click", () => addEvent());
     $("btn-add-bookmark").addEventListener("click", addBookmark);
     $("btn-add-note").addEventListener("click", addNote);
     $("btn-add-shot").addEventListener("click", addShot);
@@ -1755,6 +2033,27 @@
         draw();
       });
     });
+    $("ruler").addEventListener("mousedown", (e) => {
+      const rect = $("ruler").getBoundingClientRect();
+      const t = snapBeat(tOf(e.clientX - rect.left));
+      state.loopDrag = { start: t, moved: false };
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!state.loopDrag) return;
+      const rect = $("ruler").getBoundingClientRect();
+      const t = snapBeat(tOf(e.clientX - rect.left));
+      if (Math.abs(t - state.loopDrag.start) > 0.01) state.loopDrag.moved = true;
+      if (state.loopDrag.moved) setLoopRange(state.loopDrag.start, t, true);
+    });
+    window.addEventListener("mouseup", (e) => {
+      if (!state.loopDrag) return;
+      const drag = state.loopDrag;
+      state.loopDrag = null;
+      if (!drag.moved) {
+        const rect = $("ruler").getBoundingClientRect();
+        seek(tOf(e.clientX - rect.left));
+      }
+    });
     $("overview").addEventListener("mousedown", (e) => {
       const rect = $("overview").getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -1774,6 +2073,14 @@
       const y = e.clientY - rect.top;
       const hit = hitTest(x, y * (lanes.height / rect.height));
       if (hit.kind === "spectrum") {
+        const near = nearestEvent(hit.t);
+        if (near && !e.altKey) {
+          state.selected = { kind: "event", id: near.id, item: near };
+          seek(near.t);
+          renderInspector();
+          draw();
+          return;
+        }
         const hz = window.EditorSpectrogram.yToFreq(hit.localY, hit.h, state.specFMin, state.specFMax);
         const typ = hz < 180 ? "kick" : hz < 2500 ? "snare" : "hat";
         addEvent(hit.t, typ);
@@ -1824,16 +2131,28 @@
         commitField(hit, "t", String(hit.item.t));
       }
     });
-    lanes.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      if (e.altKey) {
-        state.pxPerSec = Math.max(20, Math.min(400, state.pxPerSec + (e.deltaY < 0 ? 10 : -10)));
+    function onTimelineWheel(e) {
+      const pinch = e.ctrlKey || e.metaKey;
+      const touchpad = Math.abs(e.deltaX) > 0.5 || e.deltaMode === 0 && Math.abs(e.deltaY) < 40 && Math.abs(e.deltaY) % 1 !== 0;
+      if (pinch) {
+        e.preventDefault();
+        const dir = e.deltaY < 0 ? 1 : -1;
+        state.pxPerSec = Math.max(20, Math.min(400, state.pxPerSec + dir * 10));
         $("zoom").value = String(state.pxPerSec);
-      } else {
-        state.scrollSec = Math.max(0, state.scrollSec + (e.deltaY > 0 ? 0.4 : -0.4));
+        draw();
+        return;
       }
-      draw();
-    }, { passive: false });
+      if (e.altKey || (touchpad && Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
+        e.preventDefault();
+        const dx = e.altKey ? e.deltaY : e.deltaX;
+        state.scrollSec = Math.max(0, state.scrollSec + (dx > 0 ? 0.35 : -0.35) * (Math.abs(dx) > 40 ? 2 : 1));
+        draw();
+        return;
+      }
+      // plain wheel / vertical touchpad: let the lane list scroll
+    }
+    $("lane-scroll").addEventListener("wheel", onTimelineWheel, { passive: false });
+    $("ruler").addEventListener("wheel", onTimelineWheel, { passive: false });
     lanes.addEventListener("mousemove", (e) => {
       const rect = lanes.getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -1916,7 +2235,11 @@
         const map = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 3 };
         state.snap = map[e.key];
         $("snap").value = String(state.snap);
-      } else if (e.key === "j") nudge(-1);
+      } else if (e.key === "a" && !e.ctrlKey && !e.metaKey) addEvent();
+      else if (e.key === "i") setLoopEdge("in");
+      else if (e.key === "o") setLoopEdge("out");
+      else if (e.key === "l" && !e.ctrlKey) toggleLoop();
+      else if (e.key === "j") nudge(-1);
       else if (e.key === "k") nudge(1);
       else if (e.key === "m") addNote();
       else if (e.key === "[") seek(Math.max(0, state.time - 1));
@@ -1925,6 +2248,7 @@
         if (tag !== "INPUT" && tag !== "TEXTAREA") deleteSelected();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
+        e.stopPropagation();
         if (state.undo.length) {
           state.redo.push(clone(state.edits));
           state.edits = state.undo.pop();

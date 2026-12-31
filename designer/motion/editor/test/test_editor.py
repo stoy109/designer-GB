@@ -123,6 +123,10 @@ def main() -> None:
         kick = ids.get("ev:kick:0.000:2")
         if not kick or abs(float(kick["t"]) - 0.02) > 1e-6 or int(kick["tier"]) != 3:
             fail(f"kick edit not applied: {kick}")
+        if kick.get("id") != "ev:kick:0.000:2":
+            fail("moved kick lost its stable id")
+        if sum(1 for e in merged.get("events") or [] if e.get("id") == "ev:kick:0.000:2") != 1:
+            fail("moved kick disappeared or was duplicated")
         if "ev:hat:0.500:4" in ids:
             fail("false positive hat still in merged events")
         board = json.load(open(os.path.join(tmp, "storyboard.merged.json"), encoding="utf-8"))
