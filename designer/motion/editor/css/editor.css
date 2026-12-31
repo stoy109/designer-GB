@@ -283,6 +283,7 @@ button:focus-visible, .tab:focus-visible, select:focus-visible, input:focus-visi
 .picker form { display: grid; gap: 8px; }
 .picker input { padding: 8px; }
 
+.export-layers { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 8px 0; }
 dialog {
   background: var(--surface);
   color: var(--ink);

@@ -40,15 +40,17 @@ This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.jso
 
 ## Tabs
 
-- **Music**: waveform, spectrogram (master and stems), beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes. Click the spectrum to add a snapped event.
+- **Music**: waveform, spectrogram (master and stems), beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes. Click a mark on the spectrum to select it. Alt+click the spectrum to add a snapped event.
 - **Scene**: shots on the same timeline, inspector for intent / camera / effects, notes for the builder, optional synced preview.
 
 ## Handoff
 
-**Export JSON** writes one `handoff.json` with edits, scene notes, storyboard ops, schema version, project id, audio duration/hash, and timestamps.
+**Export JSON** and **Copy prompt** open a layer checklist. The last choice is remembered. `handoff.json` records `export_layers` and `export_scope` (`edited` or `all`) and only includes the selected layers.
 
 **Copy prompt** fills an editable prompt and saves `handoff-prompt.txt`. Paste that into a builder agent.
 
 ## Shortcuts
 
-Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. `Alt+wheel` zoom. `Shift+1..5` snap. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene.
+Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. Wheel scrolls lanes. `Alt+wheel` pans the timeline. `Ctrl+wheel` or pinch zooms. `Shift+1..5` snap. `A` drops a snapped event at the playhead, including while playing. `I` / `O` set loop in and out on the beat. `L` toggles the loop. Drag the ruler to set a beat-snapped loop. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene.
+
+Add event, bookmark, note, and shot use the current playhead, snapped.
