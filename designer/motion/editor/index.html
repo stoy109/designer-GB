@@ -83,6 +83,7 @@
         <button type="button" id="btn-add-note">Note</button>
         <button type="button" id="btn-add-shot">Add shot</button>
       </div>
+      <div id="layer-palette" class="layer-palette" aria-label="Layer add palette"></div>
       <p class="hint">Space play. Ctrl+B bookmark. 1 Music, 2 Scene. ? shortcuts.</p>
     </aside>
 
@@ -90,7 +91,11 @@
       <div class="ruler-row">
         <canvas id="ruler" height="28" aria-hidden="true"></canvas>
       </div>
-      <div id="lane-scroll" class="lane-scroll">
+      <div id="pin-wrap" class="pin-wrap">
+        <canvas id="pins" data-testid="pins" aria-label="Waveform and spectrum"></canvas>
+      </div>
+      <div id="layer-tabs" class="layer-tabs" role="tablist" aria-label="Music layers"></div>
+      <div id="lane-scroll" class="lane-scroll" role="tabpanel" aria-label="Active layer">
         <canvas id="lanes" data-testid="lanes"></canvas>
         <div id="spec-hover" class="spec-hover" hidden></div>
       </div>
@@ -150,6 +155,8 @@
       <li>M note, [ ] prev/next mark</li>
       <li>Delete remove, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save</li>
       <li>1 Music tab, 2 Scene tab</li>
+      <li>Alt+1..9 layer tabs: Beats, Sections, Lyrics, Drums, Fills, Gaps, Chart, Chops, Marks. Alt+0 All</li>
+      <li>Layer palette hotkeys add the selected type at the snapped playhead. A repeats that type while playing</li>
       <li>Click a mark on the spectrum to select it. Alt+click spectrum to add a snapped event</li>
       <li>Scene shot list: Up/Down move selection, Enter focus inspector</li>
     </ul>

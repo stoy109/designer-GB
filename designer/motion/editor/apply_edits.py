@@ -290,6 +290,18 @@ def apply_lyric_ops(
                 if key in line and not nearly(line.get(key), old) and line.get(key) != old:
                     conflict(report, "lyric_line", item_id, f"auto {key} drifted; human edit kept")
             line.update(fields)
+        elif kind == "lyric_word" and action == "add":
+            data = dict(op.get("data") or {})
+            data["id"] = item_id or data.get("id")
+            line = by_id.get(str(data.get("line_id") or ""))
+            if line is None:
+                conflict(report, "lyric_word", item_id, "lyric line missing; word skipped")
+                continue
+            words = list(line.get("words") or [])
+            words.append(data)
+            line["words"] = words
+            word_index[str(data["id"])] = (str(line.get("id")), data)
+            continue
         elif kind == "lyric_word":
             found = word_index.get(item_id)
             if not found:
@@ -339,6 +351,33 @@ def apply_section_ops(
         sec.update(fields)
     sections.sort(key=lambda s: float(s.get("start") or 0.0))
     return sections
+
+
+def apply_beat_ops(
+    beats: list[Any],
+    downbeats: list[Any],
+    ops: list[dict[str, Any]],
+    timing: dict[str, Any] | None,
+) -> tuple[list[float], list[float]]:
+    offset = float((timing or {}).get("offset_s") or 0.0)
+    beat_times = [float(t) + offset for t in beats]
+    down_times = [float(t) + offset for t in downbeats]
+    for op in ops:
+        t = float(op.get("t") or 0.0)
+        kind = str(op.get("kind") or "beat")
+        action = str(op.get("op") or "add")
+        target = down_times if kind == "downbeat" else beat_times
+        if action == "remove":
+            target[:] = [x for x in target if abs(x - t) > 0.001]
+            if kind == "downbeat":
+                beat_times[:] = [x for x in beat_times if abs(x - t) > 0.001]
+        elif not any(abs(x - t) < 0.001 for x in target):
+            target.append(t)
+            if kind == "downbeat" and not any(abs(x - t) < 0.001 for x in beat_times):
+                beat_times.append(t)
+    beat_times.sort()
+    down_times.sort()
+    return beat_times, down_times
 
 
 def apply_shot_ops(
@@ -435,6 +474,14 @@ def merge_project(project: str, edits_path: str = "") -> dict[str, Any]:
     section_replacement = edits.get("sections") if isinstance(edits.get("sections"), list) else None
     merged["lyrics"] = apply_lyric_ops(list(amap.get("lyrics") or []), lyric_ops, lyric_replacement, report)
     merged["sections"] = apply_section_ops(list(amap.get("sections") or []), section_ops, section_replacement, report)
+    merged["beats"], merged["downbeats"] = apply_beat_ops(
+        list(amap.get("beats") or []),
+        list(amap.get("downbeats") or []),
+        list(edits.get("beat_ops") or []),
+        edits.get("timing") if isinstance(edits.get("timing"), dict) else None,
+    )
+    if isinstance(edits.get("timing"), dict) and edits["timing"].get("bpm") is not None:
+        merged["bpm"] = edits["timing"]["bpm"]
     merged["bookmarks"] = list(edits.get("bookmarks") or [])
     merged["notes"] = list(edits.get("notes") or [])
     merged["human_edits"] = {

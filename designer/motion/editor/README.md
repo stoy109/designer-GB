@@ -40,7 +40,7 @@ This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.jso
 
 ## Tabs
 
-- **Music**: waveform, spectrogram (master and stems), beats, sections, lyrics, drums, fills, gaps, chart, chops, bookmarks, notes. Click a mark on the spectrum to select it. Alt+click the spectrum to add a snapped event.
+- **Music**: waveform, stems, and spectrum stay pinned at the top. Layer tabs below show one layer large: All, Beats, Sections, Lyrics, Drums, Fills, Gaps, Chart, Chops, Marks. Each layer has its own add palette. The active tab is remembered per project. Click a mark on the spectrum to select it. Alt+click the spectrum to add a snapped event.
 - **Scene**: shots on the same timeline, inspector for intent / camera / effects, notes for the builder, optional synced preview.
 
 ## Handoff
@@ -51,6 +51,6 @@ This writes `audio-map.merged.json`, `storyboard.merged.json`, `merge-report.jso
 
 ## Shortcuts
 
-Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. Wheel scrolls lanes. `Alt+wheel` pans the timeline. `Ctrl+wheel` or pinch zooms. `Shift+1..5` snap. `A` drops a snapped event at the playhead, including while playing. `I` / `O` set loop in and out on the beat. `L` toggles the loop. Drag the ruler to set a beat-snapped loop. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene.
+Space play/pause. Arrows seek. `Ctrl+B` bookmark. `Ctrl+Left/Right` jump bookmarks. `Ctrl+Up/Down` rate. Wheel scrolls lanes. `Alt+wheel` pans the timeline. `Ctrl+wheel` or pinch zooms. `Shift+1..5` snap. `A` drops a snapped event at the playhead, including while playing. `I` / `O` set loop in and out on the beat. `L` toggles the loop. Drag the ruler to set a beat-snapped loop. `J`/`K` nudge. `M` note. Delete. `Ctrl+Z` / `Ctrl+Y`. `Ctrl+S` save. `1` Music, `2` Scene. `Alt+1`..`Alt+9` switch layer tabs, `Alt+0` shows All. Palette keys are listed on the buttons. `A` adds the selected palette type at the playhead.
 
 Add event, bookmark, note, and shot use the current playhead, snapped.
